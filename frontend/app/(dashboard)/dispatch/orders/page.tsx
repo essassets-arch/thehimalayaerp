@@ -1855,10 +1855,32 @@ export default function DispatchOrdersPage() {
         existing.totalQty = existing.items.reduce((sum, it) => sum + Number(it.remainingQuantity ?? it.approvedQuantity ?? 0), 0);
         existing.isPartiallyDispatched = existing.totalDispatchedQty > 0 && existing.totalQty > 0;
       } else {
+        const isGenericCust = (name?: string) => {
+          if (!name) return true;
+          const u = String(name).trim().toUpperCase();
+          return (
+            u === "SHYAM SOHAM REALTY" ||
+            u === "CONSIGNEE CLIENT" ||
+            u === "CLIENT ORDER" ||
+            u.startsWith("CLIENT ORDER (") ||
+            u === "TEST COMPANY CUSTOMER" ||
+            u === "UNKNOWN CUSTOMER" ||
+            u === "TRADING CUSTOMER" ||
+            u.startsWith("TRADING CUSTOMER") ||
+            u === "TRADING CLIENT" ||
+            u === "CUSTOMER" ||
+            u === "FINISHED PRODUCT"
+          );
+        };
+
+        const resolvedCustomerName = (!isValidCustomerName(item.customerName) || isGenericCust(item.customerName))
+          ? (item.orderNumber ? `Client Order (${item.orderNumber})` : "Client Order")
+          : item.customerName;
+
         map.set(key, {
           orderKey: key,
           orderNumber: item.orderNumber,
-          customerName: item.customerName,
+          customerName: resolvedCustomerName,
           salesPersonName: item.salesPersonName || "Sales Executive",
           projectName: item.projectName,
           deliveryAddress: item.deliveryAddress,
@@ -1869,6 +1891,7 @@ export default function DispatchOrdersPage() {
           isPartiallyDispatched: dispNum > 0 && remainingNum > 0,
           items: [{
             ...item,
+            customerName: resolvedCustomerName,
             approvedQuantity: remainingNum,
             remainingQuantity: remainingNum,
             orderedQuantity: ordNum,
@@ -2357,21 +2380,43 @@ export default function DispatchOrdersPage() {
                         </div>
 
                         {/* Customer Information */}
-                        <div className={styles.customerInfo}>
-                          <div className={styles.customerAvatar} style={isDispatch2 ? { background: "linear-gradient(135deg, #059669 0%, #047857 100%)" } : undefined}>
-                            {(group.customerName || "C")[0].toUpperCase()}
-                          </div>
-                          <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-                            <span className={styles.customerName}>
-                              {group.customerName}
-                            </span>
-                            {!isProjectRedundant(group.projectName, group.customerName) && (
-                              <span style={{ fontSize: "11px", color: "#64748b", fontWeight: 600 }}>
-                                Project: {group.projectName}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                        {(() => {
+                          const isGeneric = (name?: string) => {
+                            if (!name) return true;
+                            const u = String(name).trim().toUpperCase();
+                            return (
+                              u === "TRADING CUSTOMER" ||
+                              u.startsWith("TRADING CUSTOMER") ||
+                              u === "TRADING CLIENT" ||
+                              u === "CUSTOMER" ||
+                              u === "FINISHED PRODUCT" ||
+                              u === "CONSIGNEE CLIENT" ||
+                              u === "UNKNOWN CUSTOMER" ||
+                              u === "SHYAM SOHAM REALTY"
+                            );
+                          };
+                          const displayCust = (!isValidCustomerName(group.customerName) || isGeneric(group.customerName))
+                            ? (group.orderNumber ? `Client Order (${cleanOrderNo})` : "Client Order")
+                            : group.customerName;
+
+                          return (
+                            <div className={styles.customerInfo}>
+                              <div className={styles.customerAvatar} style={isDispatch2 ? { background: "linear-gradient(135deg, #059669 0%, #047857 100%)" } : undefined}>
+                                {(displayCust || "C")[0].toUpperCase()}
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+                                <span className={styles.customerName}>
+                                  {displayCust}
+                                </span>
+                                {!isProjectRedundant(group.projectName, displayCust) && (
+                                  <span style={{ fontSize: "11px", color: "#64748b", fontWeight: 600 }}>
+                                    Project: {group.projectName}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Sales Person Badge */}
                         <div
@@ -2649,44 +2694,66 @@ export default function DispatchOrdersPage() {
                           )}
                         </div>
 
-                        <div className={styles.customerInfo}>
-                          <div
-                            className={styles.customerAvatar}
-                            style={{
-                              background: "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)",
-                              color: "#ffffff",
-                              fontWeight: 800,
-                              boxShadow: "0 2px 6px rgba(245, 158, 11, 0.35)",
-                            }}
-                          >
-                            {(group.customerName || "C")[0].toUpperCase()}
-                          </div>
-                          <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
-                            <span
-                              className={styles.customerName}
-                              style={{
-                                color: "#ffffff",
-                                fontWeight: 800,
-                                fontSize: "14.5px",
-                                letterSpacing: "0.01em",
-                              }}
-                            >
-                              {group.customerName}
-                            </span>
-                            {!isProjectRedundant(group.projectName, group.customerName) && (
-                              <span
+                        {(() => {
+                          const isGeneric = (name?: string) => {
+                            if (!name) return true;
+                            const u = String(name).trim().toUpperCase();
+                            return (
+                              u === "TRADING CUSTOMER" ||
+                              u.startsWith("TRADING CUSTOMER") ||
+                              u === "TRADING CLIENT" ||
+                              u === "CUSTOMER" ||
+                              u === "FINISHED PRODUCT" ||
+                              u === "CONSIGNEE CLIENT" ||
+                              u === "UNKNOWN CUSTOMER" ||
+                              u === "SHYAM SOHAM REALTY"
+                            );
+                          };
+                          const displayCust = (!isValidCustomerName(group.customerName) || isGeneric(group.customerName))
+                            ? (group.orderNumber ? `Client Order (${cleanOrderNo})` : "Client Order")
+                            : group.customerName;
+
+                          return (
+                            <div className={styles.customerInfo}>
+                              <div
+                                className={styles.customerAvatar}
                                 style={{
-                                  fontSize: "11.5px",
-                                  color: "#fde68a",
-                                  fontWeight: 700,
-                                  letterSpacing: "0.01em",
+                                  background: "linear-gradient(135deg, #f59e0b 0%, #d97706 100%)",
+                                  color: "#ffffff",
+                                  fontWeight: 800,
+                                  boxShadow: "0 2px 6px rgba(245, 158, 11, 0.35)",
                                 }}
                               >
-                                Project: {group.projectName}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                                {(displayCust || "C")[0].toUpperCase()}
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+                                <span
+                                  className={styles.customerName}
+                                  style={{
+                                    color: "#ffffff",
+                                    fontWeight: 800,
+                                    fontSize: "14.5px",
+                                    letterSpacing: "0.01em",
+                                  }}
+                                >
+                                  {displayCust}
+                                </span>
+                                {!isProjectRedundant(group.projectName, displayCust) && (
+                                  <span
+                                    style={{
+                                      fontSize: "11.5px",
+                                      color: "#fde68a",
+                                      fontWeight: 700,
+                                      letterSpacing: "0.01em",
+                                    }}
+                                  >
+                                    Project: {group.projectName}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })()}
 
                         {/* Sales Person Badge */}
                         <div

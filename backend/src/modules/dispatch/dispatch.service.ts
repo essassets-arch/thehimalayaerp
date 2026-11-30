@@ -193,6 +193,11 @@ export class DispatchService {
       cust?.companyName,
       cust?.name,
       cust?.partyName,
+      (cust as any)?.tradeName,
+      (cust as any)?.legalName,
+      (cust as any)?.businessName,
+      so.quotation?.customer?.companyName,
+      so.sourceQuotation?.customer?.companyName,
       lead?.companyName,
       lead?.groupName,
       lead?.projectName,
@@ -202,6 +207,7 @@ export class DispatchService {
       so.customerNameSnapshot,
       cust?.contactPerson,
       lead?.contactPerson,
+      so.customerPurchaseOrderNo,
     ];
 
     for (const c of candidates) {
@@ -217,14 +223,23 @@ export class DispatchService {
         if (this.isRealCustomerName(cand)) {
           return String(cand).trim();
         }
-      } else if (a && typeof a === 'string' && a.startsWith('{')) {
-        try {
-          const p = JSON.parse(a);
-          const cand = p.companyName || p.customerName || p.name || p.contactPerson;
-          if (this.isRealCustomerName(cand)) {
-            return String(cand).trim();
+      } else if (a && typeof a === 'string') {
+        const str = a.trim();
+        if (str.startsWith('{')) {
+          try {
+            const p = JSON.parse(str);
+            const cand = p.companyName || p.customerName || p.name || p.contactPerson;
+            if (this.isRealCustomerName(cand)) {
+              return String(cand).trim();
+            }
+          } catch {}
+        } else if (str.length > 3) {
+          // If plain address text starts with a plausible business/client name
+          const firstLine = str.split(/[\r\n,]/)[0]?.trim();
+          if (firstLine && this.isRealCustomerName(firstLine) && !/^(plot|flat|survey|gate|shop|opp|near|behind|sector|road|phase|gala|h\.no|house)/i.test(firstLine)) {
+            return firstLine;
           }
-        } catch {}
+        }
       }
     }
 
@@ -2540,6 +2555,36 @@ export class DispatchService {
                       billingAddress: true,
                       customer: { select: leanCustomerSelect },
                       salesExecutive: { select: { id: true, name: true, email: true } },
+                      sourceQuotation: {
+                        select: {
+                          id: true,
+                          quotationNumber: true,
+                          lead: {
+                            select: {
+                              companyName: true,
+                              groupName: true,
+                              projectName: true,
+                              gstName: true,
+                              contactPerson: true,
+                            },
+                          },
+                        },
+                      },
+                      quotation: {
+                        select: {
+                          id: true,
+                          quotationNumber: true,
+                          lead: {
+                            select: {
+                              companyName: true,
+                              groupName: true,
+                              projectName: true,
+                              gstName: true,
+                              contactPerson: true,
+                            },
+                          },
+                        },
+                      },
                     },
                   },
                 },
@@ -2598,6 +2643,36 @@ export class DispatchService {
                           billingAddress: true,
                           customer: { select: leanCustomerSelect },
                           salesExecutive: { select: { id: true, name: true, email: true } },
+                          sourceQuotation: {
+                            select: {
+                              id: true,
+                              quotationNumber: true,
+                              lead: {
+                                select: {
+                                  companyName: true,
+                                  groupName: true,
+                                  projectName: true,
+                                  gstName: true,
+                                  contactPerson: true,
+                                },
+                              },
+                            },
+                          },
+                          quotation: {
+                            select: {
+                              id: true,
+                              quotationNumber: true,
+                              lead: {
+                                select: {
+                                  companyName: true,
+                                  groupName: true,
+                                  projectName: true,
+                                  gstName: true,
+                                  contactPerson: true,
+                                },
+                              },
+                            },
+                          },
                         },
                       },
                     },

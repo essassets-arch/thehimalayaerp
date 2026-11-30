@@ -2611,7 +2611,7 @@ export default function CreateDispatchPage() {
             const snapshot = {
               orderId,
               orderNumber: grp.salesOrder?.orderNumber,
-              customerName: grp.salesOrder?.customer?.companyName,
+              customerName: resolveCustomerName(grp.salesOrder, grp.salesOrder?.customer) || grp.salesOrder?.customer?.companyName || "Client Order",
               invoiceNumber: cleanInv,
               challanNumber: challanNumber?.trim() || "",
               totalWeight: Number(totalWeight) || 0,
