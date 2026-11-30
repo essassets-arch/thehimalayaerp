@@ -6247,7 +6247,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
         name.includes('abbas baman')
       )
         return false;
-      if (email.includes('riya@gmail') || name.includes('moksha naik'))
+      if (email.includes('riya@gmail') || name.includes('moksha naik') || email.includes('production@himalayaerp.com'))
         return false;
 
       // 2. Exclude users whose linked employee department is explicitly non-sales
@@ -7674,7 +7674,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
         name.includes('abbas baman')
       )
         return false;
-      if (email.includes('riya@gmail') || name.includes('moksha naik'))
+      if (email.includes('riya@gmail') || name.includes('moksha naik') || email.includes('production@himalayaerp.com'))
         return false;
 
       // 2. Exclude users whose linked employee department is explicitly non-sales

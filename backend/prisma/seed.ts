@@ -3509,7 +3509,7 @@ async function main() {
     { email: 'ravikant.t@himalayaerp.com', rawPassword: 'Ravikant*36$', name: 'Ravikant T', firstName: 'Ravikant', lastName: 'T', roleCode: 'DISPATCH_EXECUTIVE', deptName: 'Dispatch Department', jobTitle: 'Dispatch Logistics Lead 1', dispatchCategory: 'Category 1' },
     { email: 'sahad.dispatch@himalayaerp.com', rawPassword: 'SahadDisp!85#', name: 'Sahad Dispatch', firstName: 'Sahad', lastName: 'Dispatch', roleCode: 'DISPATCH_2', deptName: 'Dispatch Department', jobTitle: 'Dispatch Executive 2', dispatchCategory: 'Category 2' },
     { email: 'plant.h@himalayaerp.com', rawPassword: 'Sana*52*', name: 'Plant Head', firstName: 'Plant', lastName: 'Head', roleCode: 'PLANT_HEAD', deptName: 'Production Department', jobTitle: 'Plant Head' },
-    { email: 'moksha.n@himalayaerp.com', rawPassword: 'Moksha!96&', name: 'Moksha N', firstName: 'Moksha', lastName: 'N', roleCode: 'PRODUCTION_PLANNER', deptName: 'Production Department', jobTitle: 'Production Planner' },
+    { email: 'production@himalayaerp.com', rawPassword: 'Moksha!96&', name: 'Production', firstName: 'Production', lastName: 'Planner', roleCode: 'PRODUCTION_PLANNER', deptName: 'Production Department', jobTitle: 'Production Planner' },
     { email: 'hussain.t@himalayaerp.com', rawPassword: 'Hussain$38!', name: 'Hussain T', firstName: 'Hussain', lastName: 'T', roleCode: 'PRODUCTION_PLANNER', deptName: 'Production Department', jobTitle: 'R&D & Production Specialist' },
     { email: 'makhdum@himalayaerp.com', rawPassword: 'Makhdum$85$', name: 'Makhdum', firstName: 'Makhdum', lastName: 'Store', roleCode: 'STORE_MANAGER', deptName: 'Store Department', jobTitle: 'Store Manager' },
   ];
