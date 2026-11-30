@@ -173,54 +173,10 @@ export function computeFinancialData(state = {}, period = 'This Month', customSt
   const productFilter = filters.product || 'All';
   const deptFilter = filters.department || 'All';
 
-  // Calculate scaling factors for time period and branch
-  let periodScale = 1.0;
-  switch (period) {
-    case 'Today':
-    case 'Yesterday':
-      periodScale = 0.033;
-      break;
-    case 'This Week':
-    case 'Last Week':
-      periodScale = 0.233;
-      break;
-    case 'This Month':
-      periodScale = 1.0;
-      break;
-    case 'Last Month':
-      periodScale = 0.92;
-      break;
-    case 'This Quarter':
-      periodScale = 3.0;
-      break;
-    case 'Last Quarter':
-      periodScale = 2.85;
-      break;
-    case 'This Financial Year':
-      periodScale = 12.0;
-      break;
-    case 'Last Financial Year':
-      periodScale = 11.2;
-      break;
-    case 'Custom Date Range': {
-      if (customStart && customEnd) {
-        const start = new Date(customStart);
-        const end = new Date(customEnd);
-        const diffDays = Math.max(1, Math.ceil(Math.abs(end - start) / (1000 * 60 * 60 * 24)) + 1);
-        periodScale = Math.max(0.033, diffDays / 30);
-      }
-      break;
-    }
-    default:
-      periodScale = 1.0;
-  }
-
-  let branchScale = 1.0;
-  if (branchFilter === 'Dehradun Plant') branchScale = 0.45;
-  else if (branchFilter === 'Haridwar Unit 1') branchScale = 0.35;
-  else if (branchFilter === 'Roorkee Works') branchScale = 0.20;
-
-  const scale = periodScale * branchScale;
+  // Compute real date boundaries without fake scaling
+  const { dateFrom, dateTo } = calculatePeriodDates(period, customStart, customEnd);
+  const fromDate = new Date(`${dateFrom}T00:00:00.000`);
+  const toDate = new Date(`${dateTo}T23:59:59.999`);
 
   // Safe extractions from state
   const rawOrders = Array.isArray(state.sales?.orders) ? state.sales?.orders : [];
@@ -231,10 +187,14 @@ export function computeFinancialData(state = {}, period = 'This Month', customSt
   const rawExpenses = Array.isArray(state.expenses) ? state.expenses : [];
   const dispatchesList = Array.isArray(state.dispatches) ? state.dispatches : [];
 
-  // Filter raw state if present
+  // Filter raw state by real date range and branch
   const filteredOrders = rawOrders.filter(o => {
     if (branchFilter !== 'All' && o.branch && !String(o.branch).toLowerCase().includes(branchFilter.toLowerCase().split(' ')[0])) return false;
     if (customerFilter !== 'All' && o.customerName && !String(o.customerName).toLowerCase().includes(customerFilter.toLowerCase())) return false;
+    if (o.createdAt || o.date || o.orderDate) {
+      const d = new Date(o.createdAt || o.date || o.orderDate);
+      if (d < fromDate || d > toDate) return false;
+    }
     return true;
   });
 
@@ -242,7 +202,13 @@ export function computeFinancialData(state = {}, period = 'This Month', customSt
   const approvedExpenses = rawExpenses.filter(e => {
     if (!e) return false;
     const s = String(e.status || '').toUpperCase();
-    return s === 'APPROVED' || s === 'APPROVED_HR' || s === 'APPROVED_SUPER_ADMIN' || s === 'COMPLETED';
+    const isApproved = s === 'APPROVED' || s === 'APPROVED_HR' || s === 'APPROVED_SUPER_ADMIN' || s === 'COMPLETED';
+    if (!isApproved) return false;
+    if (e.expenseDate || e.date || e.createdAt) {
+      const d = new Date(e.expenseDate || e.date || e.createdAt);
+      if (d < fromDate || d > toDate) return false;
+    }
+    return true;
   });
 
   const approvedByDept = approvedExpenses.reduce((acc, ex) => {
@@ -267,7 +233,14 @@ export function computeFinancialData(state = {}, period = 'This Month', customSt
   const totalOrdersCount = filteredOrders.length;
 
   // Realized Revenue Collections (Finance Verified Payments)
-  const statePaymentsVal = rawPayments.reduce((sum, p) => sum + (Number(p.paidAmount || p.totalAmount || p.amount) || 0), 0);
+  const filteredPayments = rawPayments.filter(p => {
+    if (p.receivedAt || p.createdAt || p.date) {
+      const d = new Date(p.receivedAt || p.createdAt || p.date);
+      if (d < fromDate || d > toDate) return false;
+    }
+    return true;
+  });
+  const statePaymentsVal = filteredPayments.reduce((sum, p) => sum + (Number(p.paidAmount || p.totalAmount || p.amount) || 0), 0);
   const revenueCollected = statePaymentsVal;
 
   // Outstanding Receivables
@@ -276,14 +249,11 @@ export function computeFinancialData(state = {}, period = 'This Month', customSt
   const pendingInvoicesCount = filteredOrders.filter(o => o.status !== 'Paid' && o.status !== 'COMPLETED').length;
   const activeCustomersCount = rawCustomers.length;
 
-  // Costs Breakdown from purchase orders, production, dispatches, payroll
+  // Real Costs from purchase orders, production, dispatches, payroll
   const statePOVal = rawPurchaseOrders.reduce((sum, po) => sum + (Number(po.totalAmount || po.grandTotal || po.value) || 0), 0);
   const poCommitmentVal = statePOVal;
-  const rawMaterialCost = Math.round(statePOVal * 0.86);
-
-  const prodMaterialConsumables = Math.round(rawMaterialCost * 0.24);
-  const prodLabourPower = Math.round(rawMaterialCost * 0.11);
-  const productionCost = prodMaterialConsumables + prodLabourPower;
+  const rawMaterialCost = statePOVal;
+  const productionCost = 0;
 
   const dispatchCost = filteredOrders.reduce((sum, o) => sum + (Number(o.freightAmount || o.freightCost || 0) || 0), 0);
   const totalDispatchesCount = (Array.isArray(state.dispatches) ? state.dispatches.length : 0);

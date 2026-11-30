@@ -224,6 +224,12 @@ export class SuperAdminService implements OnApplicationBootstrap {
       rawMaterials,
       fourMonthOrders,
       fourMonthPayments,
+      fourMonthProductionReports,
+      openReceivablesOrders,
+      pendingPOList,
+      pendingSalaryCount,
+      pendingDownloadCount,
+      pendingCreditCount,
     ] = (await (Promise.all([
       this.prisma.salesOrder
         .findMany({
@@ -253,7 +259,19 @@ export class SuperAdminService implements OnApplicationBootstrap {
                 orderedQuantity: true,
                 unitPrice: true,
                 lineTotal: true,
-                product: { select: { name: true } },
+                specifications: true,
+                unit: true,
+                product: {
+                  select: {
+                    name: true,
+                    sku: true,
+                    description: true,
+                    category: true,
+                    unit: true,
+                    brand: true,
+                    weight: true,
+                  },
+                },
               },
             },
             dispatches: { select: { id: true } },
@@ -458,6 +476,83 @@ export class SuperAdminService implements OnApplicationBootstrap {
             })
             .catch(() => [])
         : Promise.resolve(null),
+      this.prisma.productionDailyReport
+        .findMany({
+          where: { reportDate: { gte: fourMonthStart, lte: now } },
+          select: { reportDate: true, totalSets: true, totalCovers: true },
+        })
+        .catch(() => []),
+      this.prisma.salesOrder
+        .findMany({
+          where: {
+            deletedAt: null,
+            status: {
+              in: [
+                'CONFIRMED',
+                'SENT_TO_PLANT',
+                'SENT_TO_PLANT_HEAD',
+                'PLANT_APPROVED',
+                'READY_FOR_PRODUCTION',
+                'IN_PRODUCTION',
+                'QC_PENDING',
+                'QC_PASSED',
+                'QC_IN_PROGRESS',
+                'READY_FOR_PICKUP',
+                'DISPATCH_APPROVED',
+                'READY_FOR_DISPATCH',
+                'DISPATCHED',
+                'IN_TRANSIT',
+                'DELIVERED',
+                'PARTIALLY_PAID',
+              ] as any,
+            },
+            ...(branchId ? { customer: { branchId } } : {}),
+          },
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            totalAmount: true,
+            subtotal: true,
+            orderDate: true,
+            createdAt: true,
+            paymentTermsDays: true,
+            customer: { select: { companyName: true } },
+          },
+        })
+        .catch(() => []),
+      this.prisma.purchaseOrder
+        .findMany({
+          where: { status: 'PENDING_SUPER_ADMIN_APPROVAL' },
+          select: {
+            id: true,
+            poNo: true,
+            publicId: true,
+            totalAmount: true,
+            createdAt: true,
+            supplier: { select: { name: true } },
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 10,
+        })
+        .catch(() => []),
+      this.prisma.payrollRecord
+        .count({
+          where: {
+            status: { in: ['PENDING_SUPER_ADMIN_APPROVAL', 'ON_HOLD'] as any },
+          },
+        })
+        .catch(() => 0),
+      this.prisma.salesDownloadRequest
+        .count({
+          where: { status: 'PENDING' },
+        })
+        .catch(() => 0),
+      this.prisma.salesOrderCreditReview
+        .count({
+          where: { result: 'HOLD', approvedById: null },
+        })
+        .catch(() => 0),
     ]) as any)) as any[];
 
     const products = productsWithMinStock;
@@ -858,7 +953,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
 
     // 8. Recent Orders (Real Orders Only)
     const recentOrders = validSalesOrders
-      .slice(0, 10)
+      .slice(0, 15)
       .map((o: any, idx: number) => {
         let stage = 'Production';
         const s = String(o.status || '').toUpperCase();
@@ -874,14 +969,16 @@ export class SuperAdminService implements OnApplicationBootstrap {
         else if (o.dispatches && o.dispatches.length > 0) stage = 'Dispatch';
 
         const val = toNumber(o.totalAmount || o.subtotal);
+        const firstItem = o.items?.[0];
+        const unit = firstItem?.unit || firstItem?.product?.unit || 'Units';
         return {
           id: o.orderNumber || `SO-${idx + 1}`,
           cust: o.customer?.companyName || 'Client',
           prod:
-            o.items?.[0]?.productNameSnapshot ||
-            o.items?.[0]?.product?.name ||
+            firstItem?.productNameSnapshot ||
+            firstItem?.product?.name ||
             'Standard Item',
-          qty: `${o.items?.[0]?.orderedQuantity || 0} Units`,
+          qty: `${toNumber(firstItem?.orderedQuantity || 0)} ${unit}`,
           stage,
           amount:
             val >= 100000
@@ -892,6 +989,21 @@ export class SuperAdminService implements OnApplicationBootstrap {
             .includes('urgent')
             ? 'Urgent'
             : 'Normal',
+          orderDate: o.orderDate || o.createdAt,
+          paymentTermsDays: o.paymentTermsDays || 30,
+          deliveryTerms: o.deliveryTerms || 'Standard Terms',
+          items: (o.items || []).map((it: any) => ({
+            name: it.productNameSnapshot || it.product?.name || 'Product',
+            quantity: toNumber(it.orderedQuantity),
+            unit: it.unit || it.product?.unit || 'Units',
+            unitPrice: toNumber(it.unitPrice),
+            lineTotal: toNumber(it.lineTotal),
+            category: it.product?.category || 'Standard',
+            brand: it.product?.brand || 'Himalaya',
+            specifications: it.specifications || null,
+            description: it.product?.description || '',
+            weight: it.product?.weight ? `${it.product.weight} kg` : null,
+          })),
         };
       });
 
@@ -978,8 +1090,41 @@ export class SuperAdminService implements OnApplicationBootstrap {
       };
     });
 
-    // 10. Executive Alerts (Real Triggers Only)
+    // 10. Executive Alerts (Real Triggers & Queues Only)
     const executiveAlerts: any[] = [];
+    if (pendingPOList && pendingPOList.length > 0) {
+      executiveAlerts.push({
+        id: 'po-approvals',
+        type: 'warning',
+        icon: 'FileCheck',
+        title: 'Purchase Orders Awaiting Approval',
+        message: `${pendingPOList.length} Purchase Order(s) pending your Super Admin authorization.`,
+        time: 'Action Required',
+        link: '/procurement/super-admin',
+      });
+    }
+    if (pendingSalaryCount > 0) {
+      executiveAlerts.push({
+        id: 'salary-approvals',
+        type: 'warning',
+        icon: 'DollarSign',
+        title: 'Payroll Approval Required',
+        message: `${pendingSalaryCount} salary disbursements pending final Super Admin sign-off.`,
+        time: 'Action Required',
+        link: '/super-admin/salary-approvals',
+      });
+    }
+    if (pendingDownloadCount > 0) {
+      executiveAlerts.push({
+        id: 'download-approvals',
+        type: 'info',
+        icon: 'Download',
+        title: 'Data Export Requests',
+        message: `${pendingDownloadCount} export download request(s) awaiting your review.`,
+        time: 'Pending Review',
+        link: '/super-admin/download-approvals',
+      });
+    }
     if (overdue > 0) {
       executiveAlerts.push({
         id: 1,
@@ -1039,21 +1184,77 @@ export class SuperAdminService implements OnApplicationBootstrap {
         };
       });
 
-    // 12. Receivables Aging
+    // 12. Receivables Aging (100% Dynamic calculation across active debtors)
+    let b0to30 = { val: 0, count: 0 };
+    let b31to60 = { val: 0, count: 0 };
+    let b61to90 = { val: 0, count: 0 };
+    let b90plus = { val: 0, count: 0 };
+
+    const agingPool =
+      openReceivablesOrders && openReceivablesOrders.length > 0
+        ? openReceivablesOrders
+        : validSalesOrders.filter(
+            (o: any) => o.status !== 'PAID' && o.status !== 'COMPLETED',
+          );
+
+    agingPool.forEach((o: any) => {
+      if (
+        o.status === 'PAID' ||
+        o.status === 'COMPLETED' ||
+        o.status === 'CLOSED' ||
+        o.status === 'CANCELLED'
+      )
+        return;
+      const amt = toNumber(o.totalAmount || o.subtotal);
+      if (amt <= 0) return;
+      const dt = new Date(o.orderDate || o.createdAt);
+      const diffDays = Math.max(
+        0,
+        Math.floor((now.getTime() - dt.getTime()) / (1000 * 60 * 60 * 24)),
+      );
+      if (diffDays <= 30) {
+        b0to30.val += amt;
+        b0to30.count += 1;
+      } else if (diffDays <= 60) {
+        b31to60.val += amt;
+        b31to60.count += 1;
+      } else if (diffDays <= 90) {
+        b61to90.val += amt;
+        b61to90.count += 1;
+      } else {
+        b90plus.val += amt;
+        b90plus.count += 1;
+      }
+    });
+
     const ageingData = [
       {
         name: '0 - 30 Days',
-        value: Number((outstanding / 100000).toFixed(2)),
-        count: pendingInvoices,
+        value: Number((b0to30.val / 100000).toFixed(2)),
+        amount: b0to30.val,
+        count: b0to30.count,
         color: '#10B981',
       },
-      { name: '31 - 60 Days', value: 0, count: 0, color: '#F59E0B' },
-      { name: '61 - 90 Days', value: 0, count: 0, color: '#EF4444' },
+      {
+        name: '31 - 60 Days',
+        value: Number((b31to60.val / 100000).toFixed(2)),
+        amount: b31to60.val,
+        count: b31to60.count,
+        color: '#3B82F6',
+      },
+      {
+        name: '61 - 90 Days',
+        value: Number((b61to90.val / 100000).toFixed(2)),
+        amount: b61to90.val,
+        count: b61to90.count,
+        color: '#F59E0B',
+      },
       {
         name: '90+ Days Critical',
-        value: Number((overdue / 100000).toFixed(2)),
-        count: overdue > 0 ? 1 : 0,
-        color: '#8B5CF6',
+        value: Number((b90plus.val / 100000).toFixed(2)),
+        amount: b90plus.val,
+        count: b90plus.count,
+        color: '#EF4444',
       },
     ];
 
@@ -1232,7 +1433,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
         outstanding: Math.max(0, Number((m.revenue - m.collected).toFixed(2))),
       })),
       monthlyProductionData: past4Months.map((m) => {
-        const mReports = todayProductionReports.filter(
+        const mReports = (fourMonthProductionReports || []).filter(
           (r: any) =>
             new Date(r.reportDate) >= m.startDate &&
             new Date(r.reportDate) <= m.endDate,
@@ -1248,6 +1449,32 @@ export class SuperAdminService implements OnApplicationBootstrap {
           rejected: 0,
         };
       }),
+      pendingApprovals: {
+        totalCount:
+          (pendingPOList?.length || 0) +
+          (pendingSalaryCount || 0) +
+          (pendingDownloadCount || 0) +
+          (pendingCreditCount || 0),
+        purchaseOrders: {
+          count: pendingPOList?.length || 0,
+          items: (pendingPOList || []).map((po: any) => ({
+            id: po.id,
+            poNo: po.poNo || po.publicId || 'PO-REQ',
+            amount: toNumber(po.totalAmount),
+            supplier: po.supplier?.name || 'Vendor',
+            createdAt: po.createdAt,
+          })),
+        },
+        salaryBatches: {
+          count: pendingSalaryCount || 0,
+        },
+        downloadRequests: {
+          count: pendingDownloadCount || 0,
+        },
+        creditOverrides: {
+          count: pendingCreditCount || 0,
+        },
+      },
       topProductsData,
       ageingData,
       topCustomers,

@@ -6967,6 +6967,7 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
             setTimeFilter={setTimeFilter}
             systemHealth={systemHealth}
             liveEvents={liveEvents}
+            onNavigateView={(v, s) => navigate.push(`/super-admin/${v}/${s}`)}
           />
         );
     }
