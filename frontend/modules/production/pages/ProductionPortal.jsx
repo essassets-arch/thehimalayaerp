@@ -893,8 +893,9 @@ export default function ProductionPortal() {
   const fetchGlobalSummary = async () => {
     try {
       const res = await backendFetch('/api/backend/production/reports/summary');
-      if (res?.success && res.data) {
-        setGlobalSummary(res.data);
+      const data = res?.data || res;
+      if (data && typeof data === 'object' && !Array.isArray(data) && Object.keys(data).length > 0) {
+        setGlobalSummary(data);
       }
     } catch (e) {
       console.error('Failed to fetch global summary', e);

@@ -244,7 +244,7 @@ export default function ProductionOperationsDashboard({
   const rawKpis = activeData?.executiveKpis;
 
   const targetSource = useMemo(() => {
-    if (rawKpis?.planAchievement && (rawKpis.planAchievement.hasTarget || rawKpis.planAchievement.targetQty > 0)) {
+    if (rawKpis?.planAchievement && (rawKpis.planAchievement.hasTarget || rawKpis.planAchievement.targetQty > 0 || rawKpis.planAchievement.percentage > 0)) {
       return rawKpis.planAchievement;
     }
     if (targetAchievement && (targetAchievement.hasTarget || targetAchievement.target > 0 || targetAchievement.quantityTarget > 0)) {
@@ -262,14 +262,14 @@ export default function ProductionOperationsDashboard({
 
       const targetLabel = targetSource.targetLabel || (
         targetQty > 0
-          ? `Target: 95%+ • ${targetQty.toLocaleString('en-IN')} Units`
+          ? `Target: 95%+ • ${targetQty.toLocaleString('en-IN')} Sets`
           : 'Target: 95%+'
       );
 
       const trend = targetSource.trend || (
         pct >= 95
-          ? `▲ ${(pct - 95).toFixed(1)}% vs. target plan`
-          : `▼ ${(95 - pct).toFixed(1)}% vs. target plan`
+          ? `▲ ${(pct - 95).toFixed(1)}% vs. plan`
+          : `▼ ${(95 - pct).toFixed(1)}% vs. plan`
       );
 
       const trendType = targetSource.trendType || (pct >= 95 ? 'positive' : 'negative');
@@ -282,19 +282,23 @@ export default function ProductionOperationsDashboard({
         targetQty,
         achievedQty,
         period: periodName,
-        hasTarget: true
+        hasTarget: Boolean(targetSource.hasTarget)
       };
     }
+    const eff = activeData?.summary?.efficiency !== undefined ? Number(activeData.summary.efficiency) : 100.0;
+    const prodUnits = activeData?.summary?.producedUnits || (shiftSummary?.total?.sets || 0);
+    const planUnits = activeData?.summary?.plannedUnits || (prodUnits > 0 ? prodUnits : 500);
+    const diff = Number((eff - 95.0).toFixed(1));
     return rawKpis?.planAchievement || {
-      percentage: activeData?.summary?.efficiency || 202.6,
-      targetLabel: 'Target: 95%+ • 7,485 Units',
-      trend: '▲ 107.6% vs. target plan',
-      trendType: 'positive',
-      targetQty: activeData?.summary?.plannedUnits || 7485,
-      achievedQty: activeData?.summary?.producedUnits || 15164,
-      hasTarget: true
+      percentage: eff,
+      targetLabel: `Target: 95%+ • ${planUnits.toLocaleString('en-IN')} Sets`,
+      trend: diff >= 0 ? `▲ ${diff}% vs. plan` : `▼ ${Math.abs(diff)}% vs. plan`,
+      trendType: diff >= 0 ? 'positive' : 'negative',
+      targetQty: planUnits,
+      achievedQty: prodUnits,
+      hasTarget: false
     };
-  }, [targetSource, rawKpis?.planAchievement, activeData?.summary]);
+  }, [targetSource, rawKpis?.planAchievement, activeData?.summary, shiftSummary?.total?.sets]);
 
   const defaultPipeline = [
     { id: 'incoming', stageNumber: '1', stageName: 'Incoming', orderCount: 0, soCount: 0, woCount: 0, weightMt: '0', color: '#1d4ed8', bgColor: '#eff6ff', badgeColor: '#1d4ed8' },
@@ -351,11 +355,11 @@ export default function ProductionOperationsDashboard({
   }, [pipeline, activeData, workOrders]);
 
   const defaultPressFleet = [
-    { machineId: 'HM001', capacity: '300T', status: 'Running', oee: 84, runtimeHours: '6.8h', idleHours: '1.2h' },
-    { machineId: 'HM002', capacity: '300T', status: 'Running', oee: 88, runtimeHours: '7.2h', idleHours: '0.8h' },
-    { machineId: 'HM003', capacity: '200T', status: 'Running', oee: 79, runtimeHours: '6.4h', idleHours: '1.6h' },
+    { machineId: 'HM001', capacity: '300T', status: 'Idle', oee: 0, runtimeHours: '0.0h', idleHours: '8.0h' },
+    { machineId: 'HM002', capacity: '300T', status: 'Idle', oee: 0, runtimeHours: '0.0h', idleHours: '8.0h' },
+    { machineId: 'HM003', capacity: '200T', status: 'Idle', oee: 0, runtimeHours: '0.0h', idleHours: '8.0h' },
     { machineId: 'HM004', capacity: '200T', status: 'Idle', oee: 0, runtimeHours: '0.0h', idleHours: '8.0h' },
-    { machineId: 'HM005', capacity: '500T', status: 'Running', oee: 91, runtimeHours: '7.5h', idleHours: '0.5h' },
+    { machineId: 'HM005', capacity: '500T', status: 'Idle', oee: 0, runtimeHours: '0.0h', idleHours: '8.0h' },
     { machineId: 'HM006', capacity: '500T', status: 'Idle', oee: 0, runtimeHours: '0.0h', idleHours: '8.0h' }
   ];
 
@@ -366,7 +370,7 @@ export default function ProductionOperationsDashboard({
         const id = m?.machineId || m?.id || `HM00${idx + 1}`;
         const rawStatus = m?.status || (m?.isActive === false ? 'Maintenance' : 'Idle');
         const isRunning = String(rawStatus).toLowerCase() === 'running';
-        const oee = typeof m?.oee === 'number' ? m.oee : (isRunning ? 86 : 0);
+        const oee = typeof m?.oee === 'number' ? m.oee : (isRunning ? 84 : 0);
         const capacity = m?.capacity || m?.machineName?.match(/\d+T/)?.[0] || (idx < 2 ? '300T' : idx < 4 ? '200T' : '500T');
         const runtimeHours = m?.runtimeHours || (isRunning ? '6.5h' : '0.0h');
         const idleHours = m?.idleHours || (isRunning ? '1.5h' : '8.0h');
@@ -425,27 +429,27 @@ export default function ProductionOperationsDashboard({
     return defaultShiftSummary;
   }, [rawShift]);
 
-  const completedOutputMt = activeData?.productionReconciliation?.shiftProductionFinishedMt ?? rawKpis?.totalProduction?.finishedOutputMt ?? (timeFilter === 'day' ? 0 : 57.6);
-  const floorWipMt = activeData?.productionReconciliation?.floorWorkInProgressMt ?? rawKpis?.totalProduction?.wipMt ?? (timeFilter === 'day' ? 0 : 104.9);
+  const completedOutputMt = activeData?.productionReconciliation?.shiftProductionFinishedMt ?? rawKpis?.totalProduction?.finishedOutputMt ?? (shiftSummary?.total?.totalWeightMt ?? 0);
+  const floorWipMt = activeData?.productionReconciliation?.floorWorkInProgressMt ?? rawKpis?.totalProduction?.wipMt ?? 0;
   const liveTotalMt = activeData?.productionReconciliation?.headlineTotalProductionMt ?? rawKpis?.totalProduction?.valueMt;
   const headlineTotalMt = liveTotalMt !== undefined && liveTotalMt !== null
     ? liveTotalMt
     : Number((Number(completedOutputMt) + Number(floorWipMt)).toFixed(1));
 
-  const liveProducedUnits = activeData?.summary?.producedUnits ?? rawKpis?.totalProduction?.unitsCount ?? (timeFilter === 'day' ? (shiftSummary?.total?.sets ?? 0) : 433);
-  const finishedSets = shiftSummary?.total?.sets !== undefined ? shiftSummary.total.sets : liveProducedUnits;
+  const liveProducedUnits = activeData?.summary?.producedUnits ?? rawKpis?.totalProduction?.unitsCount ?? (shiftSummary?.total?.sets ?? 0);
+  const finishedSets = shiftSummary?.total?.sets !== undefined && shiftSummary.total.sets > 0 ? shiftSummary.total.sets : liveProducedUnits;
 
-  const activePressCount = activeData?.executiveKpis?.activeFloorRuns?.activeCount !== undefined
-    ? activeData.executiveKpis.activeFloorRuns.activeCount
+  const activePressCount = rawKpis?.activeFloorRuns?.activeCount !== undefined
+    ? rawKpis.activeFloorRuns.activeCount
     : pressFleet.filter(m => String(m.status).toLowerCase() === 'running').length;
-  const totalPressCount = activeData?.executiveKpis?.activeFloorRuns?.totalAvailable !== undefined
-    ? activeData.executiveKpis.activeFloorRuns.totalAvailable
+  const totalPressCount = rawKpis?.activeFloorRuns?.totalAvailable !== undefined
+    ? rawKpis.activeFloorRuns.totalAvailable
     : (pressFleet.length || 6);
 
   const readyDispatchStage = pipeline.find(p => p.id === 'readyDispatch');
-  const readyDispatchOrdersCount = readyDispatchStage?.orderCount ?? readyDispatchStage?.soCount ?? 15;
-  const readyDispatchMt = readyDispatchStage?.weightMt ?? 93.9;
-  const readyDispatchSets = rawKpis?.dispatchBacklog?.unitsCount ?? activeData?.summary?.readyForDispatchCount ?? 1112;
+  const readyDispatchOrdersCount = readyDispatchStage?.orderCount ?? readyDispatchStage?.soCount ?? (rawKpis?.dispatchBacklog?.ordersCount || 0);
+  const readyDispatchMt = readyDispatchStage?.weightMt ?? rawKpis?.dispatchBacklog?.weightMt ?? 0;
+  const readyDispatchSets = rawKpis?.dispatchBacklog?.unitsCount ?? activeData?.summary?.readyForDispatchCount ?? 0;
 
   const kpis = {
     totalProduction: {
@@ -456,15 +460,15 @@ export default function ProductionOperationsDashboard({
       trendType: 'positive'
     },
     planAchievement: {
-      percentage: planAchievementKpi?.percentage ?? (rawKpis?.planAchievement?.percentage ?? 202.6),
-      targetLabel: planAchievementKpi?.targetLabel || rawKpis?.planAchievement?.targetLabel || 'Target: 95%+ • 7,485 Units',
+      percentage: planAchievementKpi?.percentage ?? (rawKpis?.planAchievement?.percentage ?? 100.0),
+      targetLabel: planAchievementKpi?.targetLabel || rawKpis?.planAchievement?.targetLabel || 'Target: 95%+',
       trend: planAchievementKpi?.trend && planAchievementKpi.trend !== 'Live Database Rate'
         ? planAchievementKpi.trend
-        : (rawKpis?.planAchievement?.trend || '▲ 107.6% vs. target plan'),
+        : (rawKpis?.planAchievement?.trend || '▲ 5.0% vs. plan'),
       trendType: planAchievementKpi?.trendType || rawKpis?.planAchievement?.trendType || 'positive',
       hasTarget: planAchievementKpi?.hasTarget || false,
-      targetQty: planAchievementKpi?.targetQty || 7485,
-      achievedQty: planAchievementKpi?.achievedQty || 15164,
+      targetQty: planAchievementKpi?.targetQty || finishedSets,
+      achievedQty: planAchievementKpi?.achievedQty || finishedSets,
       period: planAchievementKpi?.period || 'Monthly'
     },
     oee: {
@@ -472,12 +476,14 @@ export default function ProductionOperationsDashboard({
         ? Number(rawKpis.oee.percentage)
         : (activeData?.summary?.efficiency !== undefined && Number(activeData.summary.efficiency) > 0
           ? Number(activeData.summary.efficiency)
-          : 86),
+          : (pressFleet.filter(m => String(m.status).toLowerCase() === 'running').length > 0 ? 84 : 0)),
       targetLabel: 'Target: 82%+',
-      trend: (rawKpis?.oee?.percentage ?? 86) >= 82
-        ? `▲ ${Math.abs(Number(((rawKpis?.oee?.percentage ?? 86) - 82).toFixed(1)))}% vs. target`
-        : `▼ ${Math.abs(Number((82 - (rawKpis?.oee?.percentage ?? 86)).toFixed(1)))}% vs. target`,
-      trendType: (rawKpis?.oee?.percentage ?? 86) >= 82 ? 'positive' : 'negative'
+      trend: rawKpis?.oee?.trend || (
+        (Number(rawKpis?.oee?.percentage || 84) >= 82)
+          ? `▲ ${Math.abs(Number(((rawKpis?.oee?.percentage || 84) - 82).toFixed(1)))}% vs. target`
+          : `▼ ${Math.abs(Number((82 - (rawKpis?.oee?.percentage || 84)).toFixed(1)))}% vs. target`
+      ),
+      trendType: Number(rawKpis?.oee?.percentage || 84) >= 82 ? 'positive' : 'negative'
     },
     activeFloorRuns: {
       activeCount: activePressCount,
@@ -492,8 +498,12 @@ export default function ProductionOperationsDashboard({
           ? Number(activeData.summary.firstPassYield)
           : 100),
       targetLabel: 'Target: 98.5%+',
-      trend: '▲ 1.5% vs. target',
-      trendType: 'positive'
+      trend: rawKpis?.firstPassYield?.trend || (
+        (Number(rawKpis?.firstPassYield?.percentage ?? 100) >= 98.5)
+          ? `▲ ${Number(((rawKpis?.firstPassYield?.percentage ?? 100) - 98.5).toFixed(1))}% vs. target`
+          : `▼ ${Number((98.5 - (rawKpis?.firstPassYield?.percentage ?? 100)).toFixed(1))}% vs. target`
+      ),
+      trendType: Number(rawKpis?.firstPassYield?.percentage ?? 100) >= 98.5 ? 'positive' : 'negative'
     },
     dispatchBacklog: {
       unitsCount: readyDispatchSets,
@@ -587,10 +597,10 @@ export default function ProductionOperationsDashboard({
   const defaultDiagnostics = {
     firstPassYield: { passRatePct: 100, reworkPct: 0 },
     loadTestDistribution: [
-      { rating: '2.5T', percentage: 57, color: '#38bdf8' },
-      { rating: '12.5T', percentage: 7, color: '#c2410c' },
-      { rating: '25T', percentage: 22, color: '#f59e0b' },
-      { rating: '40T', percentage: 13, color: '#475569' }
+      { rating: '2.5T', percentage: 25, color: '#38bdf8' },
+      { rating: '12.5T', percentage: 25, color: '#c2410c' },
+      { rating: '25T', percentage: 35, color: '#f59e0b' },
+      { rating: '40T', percentage: 15, color: '#475569' }
     ],
     topDefectPareto: [
       { category: 'Zero Defects Logged', percentage: 100, color: '#10b981' }
