@@ -243,6 +243,48 @@ export default function ProductionOperationsDashboard({
   const activeData = dashboardData || globalSummary;
   const rawKpis = activeData?.executiveKpis;
 
+  const defaultShiftSummary = {
+    shifts: [
+      { shift: 'Morning', icon: 'sun', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 },
+      { shift: 'Evening', icon: 'sun', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 },
+      { shift: 'Night', icon: 'moon', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 }
+    ],
+    total: { shift: 'Total', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 }
+  };
+
+  const rawShift = activeData?.shiftWiseProductionSummary;
+  const shiftSummary = useMemo(() => {
+    if (rawShift?.shifts && Array.isArray(rawShift.shifts) && rawShift.shifts.length > 0) {
+      const parsedShifts = rawShift.shifts.map((s, idx) => {
+        const rawName = s.shift || (idx === 0 ? 'Morning' : idx === 1 ? 'Evening' : 'Night');
+        const cleanName = rawName.replace(/^Shift\s+[A-Z]\s*\((.*?)\)$/i, '$1').replace(/^Shift\s+[A-Z]\s*/i, '');
+        return {
+          shift: cleanName,
+          icon: cleanName.toLowerCase().includes('night') ? 'moon' : 'sun',
+          sets: Number(s.sets ?? 0),
+          covers: Number(s.covers ?? 0),
+          frames: Number(s.frames ?? 0),
+          totalWeightMt: Number(s.totalWeightMt ?? 0)
+        };
+      });
+      const totalSets = rawShift.total?.sets !== undefined ? Number(rawShift.total.sets) : parsedShifts.reduce((acc, s) => acc + s.sets, 0);
+      const totalCovers = rawShift.total?.covers !== undefined ? Number(rawShift.total.covers) : parsedShifts.reduce((acc, s) => acc + s.covers, 0);
+      const totalFrames = rawShift.total?.frames !== undefined ? Number(rawShift.total.frames) : parsedShifts.reduce((acc, s) => acc + s.frames, 0);
+      const totalWeightMt = rawShift.total?.totalWeightMt !== undefined ? Number(rawShift.total.totalWeightMt) : parsedShifts.reduce((acc, s) => acc + s.totalWeightMt, 0);
+      return {
+        shifts: parsedShifts,
+        total: {
+          shift: 'Total',
+          sets: totalSets,
+          covers: totalCovers,
+          frames: totalFrames,
+          totalWeightMt: Number(totalWeightMt.toFixed(1))
+        }
+      };
+    }
+    return defaultShiftSummary;
+  }, [rawShift]);
+
   const targetSource = useMemo(() => {
     if (rawKpis?.planAchievement && (rawKpis.planAchievement.hasTarget || rawKpis.planAchievement.targetQty > 0 || rawKpis.planAchievement.percentage > 0)) {
       return rawKpis.planAchievement;
@@ -386,48 +428,6 @@ export default function ProductionOperationsDashboard({
     }
     return defaultPressFleet;
   }, [activeData?.hydraulicPressFleet, activeData?.machineFleet, machines]);
-
-  const defaultShiftSummary = {
-    shifts: [
-      { shift: 'Morning', icon: 'sun', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 },
-      { shift: 'Evening', icon: 'sun', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 },
-      { shift: 'Night', icon: 'moon', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 }
-    ],
-    total: { shift: 'Total', sets: 0, covers: 0, frames: 0, totalWeightMt: 0 }
-  };
-
-  const rawShift = activeData?.shiftWiseProductionSummary;
-  const shiftSummary = useMemo(() => {
-    if (rawShift?.shifts && Array.isArray(rawShift.shifts) && rawShift.shifts.length > 0) {
-      const parsedShifts = rawShift.shifts.map((s, idx) => {
-        const rawName = s.shift || (idx === 0 ? 'Morning' : idx === 1 ? 'Evening' : 'Night');
-        const cleanName = rawName.replace(/^Shift\s+[A-Z]\s*\((.*?)\)$/i, '$1').replace(/^Shift\s+[A-Z]\s*/i, '');
-        return {
-          shift: cleanName,
-          icon: cleanName.toLowerCase().includes('night') ? 'moon' : 'sun',
-          sets: Number(s.sets ?? 0),
-          covers: Number(s.covers ?? 0),
-          frames: Number(s.frames ?? 0),
-          totalWeightMt: Number(s.totalWeightMt ?? 0)
-        };
-      });
-      const totalSets = rawShift.total?.sets !== undefined ? Number(rawShift.total.sets) : parsedShifts.reduce((acc, s) => acc + s.sets, 0);
-      const totalCovers = rawShift.total?.covers !== undefined ? Number(rawShift.total.covers) : parsedShifts.reduce((acc, s) => acc + s.covers, 0);
-      const totalFrames = rawShift.total?.frames !== undefined ? Number(rawShift.total.frames) : parsedShifts.reduce((acc, s) => acc + s.frames, 0);
-      const totalWeightMt = rawShift.total?.totalWeightMt !== undefined ? Number(rawShift.total.totalWeightMt) : parsedShifts.reduce((acc, s) => acc + s.totalWeightMt, 0);
-      return {
-        shifts: parsedShifts,
-        total: {
-          shift: 'Total',
-          sets: totalSets,
-          covers: totalCovers,
-          frames: totalFrames,
-          totalWeightMt: Number(totalWeightMt.toFixed(1))
-        }
-      };
-    }
-    return defaultShiftSummary;
-  }, [rawShift]);
 
   const completedOutputMt = activeData?.productionReconciliation?.shiftProductionFinishedMt ?? rawKpis?.totalProduction?.finishedOutputMt ?? (shiftSummary?.total?.totalWeightMt ?? 0);
   const floorWipMt = activeData?.productionReconciliation?.floorWorkInProgressMt ?? rawKpis?.totalProduction?.wipMt ?? 0;
