@@ -458,6 +458,7 @@ const SEEDED_SALES_USER_MAP: Record<string, string> = {
   "moksha.n@himalayaerp.com": "Moksha N",
   "abbas.b@himalayaerp.com": "Abbas B",
   "hussain.t@himalayaerp.com": "Hussain T",
+  "plant.h@himalayaerp.com": "Plant Head",
   "sana.r@himalayaerp.com": "Sana R",
   "ravikant.t@himalayaerp.com": "Ravikant T",
 

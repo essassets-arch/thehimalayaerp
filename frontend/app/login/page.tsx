@@ -116,6 +116,24 @@ export default function LoginPage() {
 
   // If already logged in, automatically navigate to the user's dashboard
   useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const reason = params.get('reason');
+      // If explicitly redirected due to an expired or revoked session, wipe stale tokens & DO NOT auto-redirect!
+      if (reason === 'session_expired' || reason === 'session_revoked') {
+        try {
+          useAuthStore.getState().logout?.();
+          localStorage.removeItem('token');
+          localStorage.removeItem('himalaya_token');
+          localStorage.removeItem('erpUser');
+          localStorage.removeItem('auth-storage');
+          sessionStorage.clear();
+        } catch {}
+        setCheckingSession(false);
+        return;
+      }
+    }
+
     const effectiveToken = accessToken || (typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('himalaya_token') || sessionStorage.getItem('token')) : null);
     const effectiveUser = user || (typeof window !== 'undefined' ? (() => {
       try {
@@ -582,7 +600,10 @@ export default function LoginPage() {
                   gap: '8px',
                 }}
               >
-                <Lock size={16} style={{ flexShrink: 0, marginTop: '1px' }} />
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '1px' }}>
+                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+                </svg>
                 <span>{sessionRevokedNotice}</span>
               </div>
             )}

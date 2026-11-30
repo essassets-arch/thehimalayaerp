@@ -81,6 +81,23 @@ docker exec -i "$POSTGRES_CONTAINER" psql -U "${POSTGRES_USER:-himalaya_erp_user
 
 docker exec -i "$POSTGRES_CONTAINER" psql -U "${POSTGRES_USER:-himalaya_erp_user}" -d "${POSTGRES_DB:-himalaya_erp}" -c "ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"siteInchargeName\" TEXT; ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"siteInchargeMobile\" TEXT; ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"deliveryAddress\" TEXT; ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"address\" JSONB; ALTER TABLE \"Product\" ADD COLUMN IF NOT EXISTS \"isTrading\" BOOLEAN NOT NULL DEFAULT false; UPDATE \"Product\" SET \"isTrading\" = true WHERE \"productType\" = 'TRADING' OR \"dispatchCategory\" IN ('D2', 'DISPATCH 2', 'DISPATCH_2', 'CATEGORY 2', 'CATEGORY_2', 'CAT 2', 'CAT_2', '2'); CREATE TABLE IF NOT EXISTS \"PaymentFollowUpEntry\" (\"id\" TEXT NOT NULL, \"partyName\" TEXT NOT NULL, \"duePaymentAmount\" DECIMAL(18,2) NOT NULL DEFAULT 0, \"salesPerson\" TEXT, \"remarks\" TEXT, \"isArchived\" BOOLEAN NOT NULL DEFAULT false, \"createdAt\" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, \"updatedAt\" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, \"createdById\" TEXT, \"updatedById\" TEXT, CONSTRAINT \"PaymentFollowUpEntry_pkey\" PRIMARY KEY (\"id\"));" 2>/dev/null || true
 
+echo "⚙️ Step 4b-2: Safely updating Plant Head login credential email to plant.h@himalayaerp.com..."
+docker exec -i "$POSTGRES_CONTAINER" psql -U "${POSTGRES_USER:-himalaya_erp_user}" -d "${POSTGRES_DB:-himalaya_erp}" -c "
+DO \$\$
+BEGIN
+  IF EXISTS (SELECT 1 FROM \"User\" WHERE \"email\" = 'sana.r@himalayaerp.com') THEN
+    UPDATE \"User\"
+      SET \"email\" = 'plant.h@himalayaerp.com', \"updatedAt\" = NOW()
+      WHERE \"email\" = 'sana.r@himalayaerp.com';
+  END IF;
+  IF EXISTS (SELECT 1 FROM \"Employee\" WHERE \"workEmail\" = 'sana.r@himalayaerp.com') THEN
+    UPDATE \"Employee\"
+      SET \"workEmail\" = 'plant.h@himalayaerp.com', \"updatedAt\" = NOW()
+      WHERE \"workEmail\" = 'sana.r@himalayaerp.com';
+  END IF;
+END \$\$;
+" 2>/dev/null || true
+
 echo ""
 echo "⚙️ Step 4c: Running Prisma database migrations..."
 docker compose run --rm migrate

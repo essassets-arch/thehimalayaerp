@@ -45,7 +45,7 @@ async function verifyAll() {
     ['ravikant.t@himalayaerp.com', 'Logistics@hcppl'],
     ['makhdum@himalayaerp.com', 'Store@hcppl'],
     ['hussain.t@himalayaerp.com', 'Rnd@hcppl'],
-    ['sana.r@himalayaerp.com', 'Himalaya@1234'],
+    ['plant.h@himalayaerp.com', 'Himalaya@1234'],
     ['sales1@himalayaerp.com', 'Himalaya@2026'],
     ['sales2@himalayaerp.com', 'Himalaya@2026'],
     ['sales3@himalayaerp.com', 'Himalaya@2026'],
