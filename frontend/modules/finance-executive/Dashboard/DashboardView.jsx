@@ -175,25 +175,29 @@ export default function DashboardView({
         hcpplRegRes,
         finArRes,
         poRes,
-        expRes,
+        finExpRes,
+        genExpRes,
         brandRes,
         usersRes,
         pmtsRes,
         salesPmtsRes,
-        pendingPmtsRes
+        pendingPmtsRes,
+        payrollRes
       ] = await Promise.allSettled([
-        backendFetch('/api/backend/sales/orders?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/back-office/appl-ar?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/back-office/hcppl-ar/entries?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/back-office/hcppl-ar/register?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/reports/finance/ar-invoices?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/procurement/purchase-orders?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/expenses/all?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/brand-analysis-requests?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/users?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/finance/payments?page=1&limit=100').catch(() => null),
+        backendFetch('/api/backend/sales/orders?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/back-office/appl-ar?page=1&limit=2000').catch(() => null),
+        backendFetch('/api/backend/back-office/hcppl-ar/entries?page=1&limit=2000').catch(() => null),
+        backendFetch('/api/backend/back-office/hcppl-ar/register?page=1&limit=2000').catch(() => null),
+        backendFetch('/api/backend/reports/finance/ar-invoices?limit=2000').catch(() => null),
+        backendFetch('/api/backend/procurement/purchase-orders?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/finance/expenses?limit=1000').catch(() => null),
+        backendFetch('/api/backend/expenses/all?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/brand-analysis-requests?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/users?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/finance/payments?page=1&limit=1000').catch(() => null),
         backendFetch('/api/backend/finance/payments/sales-recorded').catch(() => null),
-        backendFetch('/api/backend/finance/payments/pending').catch(() => null)
+        backendFetch('/api/backend/finance/payments/pending').catch(() => null),
+        backendFetch('/api/backend/hr/payroll?page=1&limit=500').catch(() => null)
       ]);
 
       const fetchedOrders = parseList(ordersRes);
@@ -202,18 +206,28 @@ export default function DashboardView({
       const fetchedHcpplReg = parseList(hcpplRegRes);
       const fetchedFinAr = parseList(finArRes);
       const fetchedPOs = parseList(poRes);
-      const fetchedExpenses = parseList(expRes);
+      const fetchedFinExps = parseList(finExpRes);
+      const fetchedGenExps = parseList(genExpRes);
       const fetchedBrand = parseList(brandRes);
       const fetchedUsers = parseList(usersRes);
       const fetchedPayments = parseList(pmtsRes);
       const fetchedSalesPmts = parseList(salesPmtsRes);
       const fetchedPendingPmts = parseList(pendingPmtsRes);
+      const fetchedPayroll = parseList(payrollRes);
 
       // Combine sales recorded payments and pending verifications queue
       const combinedRecorded = [...fetchedSalesPmts];
       fetchedPendingPmts.forEach(p => {
         if (!combinedRecorded.some(item => (item.id || item.payment_id) === (p.id || p.payment_id))) {
           combinedRecorded.push(p);
+        }
+      });
+
+      // Combine finance operational expenses and employee claims
+      const combinedExpenses = [...fetchedFinExps];
+      fetchedGenExps.forEach(e => {
+        if (!combinedExpenses.some(item => item.id === e.id)) {
+          combinedExpenses.push(e);
         }
       });
 
@@ -224,11 +238,12 @@ export default function DashboardView({
         hcpplRegInvoices: fetchedHcpplReg,
         financeArInvoices: fetchedFinAr,
         purchaseOrders: fetchedPOs,
-        expenses: fetchedExpenses,
+        expenses: combinedExpenses,
         brandRequests: fetchedBrand,
         users: fetchedUsers,
         payments: fetchedPayments,
-        salesRecordedPayments: combinedRecorded
+        salesRecordedPayments: combinedRecorded,
+        payroll: fetchedPayroll
       });
       setLastSyncTime(new Date());
     } catch (err) {
@@ -302,9 +317,10 @@ export default function DashboardView({
       periodComparison,
       allArInvoices,
       liveData.payments,
-      rangeBounds
+      rangeBounds,
+      salesOrders
     );
-  }, [filteredInvoices, filteredSalesOrders, filteredPurchaseOrders, timeRange, periodMeta, periodComparison, allArInvoices, liveData.payments, rangeBounds]);
+  }, [filteredInvoices, filteredSalesOrders, filteredPurchaseOrders, timeRange, periodMeta, periodComparison, allArInvoices, liveData.payments, rangeBounds, salesOrders]);
 
   // Backward compatibility alias
   const dynamicKpis = useMemo(() => {
@@ -338,20 +354,20 @@ export default function DashboardView({
     return calculateAgingBreakdownData(allArInvoices, salesOrders);
   }, [allArInvoices, salesOrders]);
 
-  // Chart 4: Operational Outflows & Expense Allocation
+  // Chart 4: Operational Outflows & Expense Allocation (Strictly Dynamic)
   const expenseAllocationData = useMemo(() => {
-    return calculateExpenseAllocationData(dynamicMetrics, filteredExpenses);
-  }, [dynamicMetrics, filteredExpenses]);
+    return calculateExpenseAllocationData(dynamicMetrics, filteredExpenses, liveData.expenses, liveData.payroll);
+  }, [dynamicMetrics, filteredExpenses, liveData.expenses, liveData.payroll]);
 
-  // Top 5 Real Debtors with Pending Inflows (Period-Sensitive)
+  // Top 5 Real Debtors with Pending Inflows (Strictly Real Cumulative Database Balances)
   const topPendingCustomers = useMemo(() => {
-    return calculateTopPendingCustomers(filteredInvoices, filteredSalesOrders);
-  }, [filteredInvoices, filteredSalesOrders]);
+    return calculateTopPendingCustomers(filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders);
+  }, [filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders]);
 
-  // Sales Team Performance from Real Invoices & Orders (Period-Sensitive)
+  // Sales Team Performance from Real Invoices & Orders (Period-Sensitive with All-Time Fallback)
   const salesTeamList = useMemo(() => {
-    return calculateSalesTeamList(filteredInvoices, filteredSalesOrders);
-  }, [filteredInvoices, filteredSalesOrders]);
+    return calculateSalesTeamList(filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders);
+  }, [filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders]);
 
   // Pending Verifications Queue from SM
   const pendingQueue = useMemo(() => {

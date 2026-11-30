@@ -100,7 +100,7 @@ export default function FinanceManagerDashboardView({
   const storeState = useERPStore((s) => s.state);
   const state = storeState || propState || {};
 
-  // Fetch all live backend data including AR registers, payments and purchase orders
+  // Fetch all live backend data including AR registers, payments, purchase orders, expenses, and payroll
   const fetchAllFinanceData = useCallback(async () => {
     try {
       setIsRefreshing(true);
@@ -111,35 +111,51 @@ export default function FinanceManagerDashboardView({
         hcpplRegRes,
         finArRes,
         poRes,
-        expRes,
+        finExpRes,
+        genExpRes,
         brandRes,
         usersRes,
         pmtsRes,
         salesPmtsRes,
-        pendingPmtsRes
+        pendingPmtsRes,
+        payrollRes
       ] = await Promise.allSettled([
-        backendFetch('/api/backend/sales/orders?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/back-office/appl-ar?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/back-office/hcppl-ar/entries?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/back-office/hcppl-ar/register?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/reports/finance/ar-invoices?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/procurement/purchase-orders?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/expenses/all?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/brand-analysis-requests?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/users?page=1&limit=100').catch(() => null),
-        backendFetch('/api/backend/finance/payments?page=1&limit=100').catch(() => null),
+        backendFetch('/api/backend/sales/orders?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/back-office/appl-ar?page=1&limit=2000').catch(() => null),
+        backendFetch('/api/backend/back-office/hcppl-ar/entries?page=1&limit=2000').catch(() => null),
+        backendFetch('/api/backend/back-office/hcppl-ar/register?page=1&limit=2000').catch(() => null),
+        backendFetch('/api/backend/reports/finance/ar-invoices?limit=2000').catch(() => null),
+        backendFetch('/api/backend/procurement/purchase-orders?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/finance/expenses?limit=1000').catch(() => null),
+        backendFetch('/api/backend/expenses/all?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/brand-analysis-requests?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/users?page=1&limit=1000').catch(() => null),
+        backendFetch('/api/backend/finance/payments?page=1&limit=1000').catch(() => null),
         backendFetch('/api/backend/finance/payments/sales-recorded').catch(() => null),
-        backendFetch('/api/backend/finance/payments/pending').catch(() => null)
+        backendFetch('/api/backend/finance/payments/pending').catch(() => null),
+        backendFetch('/api/backend/hr/payroll?page=1&limit=500').catch(() => null)
       ]);
 
       const fetchedPmts = parseList(pmtsRes);
       const fetchedSalesPmts = parseList(salesPmtsRes);
       const fetchedPendingPmts = parseList(pendingPmtsRes);
+      const fetchedFinExps = parseList(finExpRes);
+      const fetchedGenExps = parseList(genExpRes);
+      const fetchedPayroll = parseList(payrollRes);
 
+      // Combine sales recorded payments and pending verifications queue
       const combinedRecorded = [...fetchedSalesPmts];
       fetchedPendingPmts.forEach(p => {
         if (!combinedRecorded.some(item => (item.id || item.payment_id) === (p.id || p.payment_id))) {
           combinedRecorded.push(p);
+        }
+      });
+
+      // Combine finance operational expenses and employee claims
+      const combinedExpenses = [...fetchedFinExps];
+      fetchedGenExps.forEach(e => {
+        if (!combinedExpenses.some(item => item.id === e.id)) {
+          combinedExpenses.push(e);
         }
       });
 
@@ -150,11 +166,12 @@ export default function FinanceManagerDashboardView({
         hcpplRegInvoices: parseList(hcpplRegRes),
         financeArInvoices: parseList(finArRes),
         purchaseOrders: parseList(poRes),
-        expenses: parseList(expRes),
+        expenses: combinedExpenses,
         brandRequests: parseList(brandRes),
         users: parseList(usersRes),
         payments: fetchedPmts,
-        salesRecordedPayments: combinedRecorded
+        salesRecordedPayments: combinedRecorded,
+        payroll: fetchedPayroll
       });
     } catch (err) {
       console.error('[FinanceManagerDashboard] Data fetch error:', err);
@@ -235,9 +252,10 @@ export default function FinanceManagerDashboardView({
       periodComparison,
       allArInvoices,
       liveData.payments,
-      rangeBounds
+      rangeBounds,
+      salesOrders
     );
-  }, [filteredInvoices, filteredSalesOrders, filteredPurchaseOrders, timeRange, periodMeta, periodComparison, allArInvoices, liveData.payments, rangeBounds]);
+  }, [filteredInvoices, filteredSalesOrders, filteredPurchaseOrders, timeRange, periodMeta, periodComparison, allArInvoices, liveData.payments, rangeBounds, salesOrders]);
 
   // ── 1. Chart Data: Monthly Revenue vs Cleared Collections Trend ──
   const revenueTrendData = useMemo(() => {
@@ -253,20 +271,20 @@ export default function FinanceManagerDashboardView({
     return calculateAgingBreakdownData(allArInvoices, salesOrders);
   }, [allArInvoices, salesOrders]);
 
-  // ── 4. Chart Data: Operational Outflow & Expense Allocation ──
+  // ── 4. Chart Data: Operational Outflow & Expense Allocation (Strictly Dynamic) ──
   const expenseAllocationData = useMemo(() => {
-    return calculateExpenseAllocationData(dynamicMetrics, filteredExpenses);
-  }, [dynamicMetrics, filteredExpenses]);
+    return calculateExpenseAllocationData(dynamicMetrics, filteredExpenses, liveData.expenses, liveData.payroll);
+  }, [dynamicMetrics, filteredExpenses, liveData.expenses, liveData.payroll]);
 
-  // ── Top 5 Real Debtors with Pending Inflows (Period-Sensitive) ──
+  // ── Top 5 Real Debtors with Pending Inflows (Strictly Real Cumulative Database Balances) ──
   const topPendingCustomers = useMemo(() => {
-    return calculateTopPendingCustomers(filteredInvoices, filteredSalesOrders);
-  }, [filteredInvoices, filteredSalesOrders]);
+    return calculateTopPendingCustomers(filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders);
+  }, [filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders]);
 
-  // ── Sales Team Performance from Real Invoices & Orders (Period-Sensitive) ──
+  // ── Sales Team Performance from Real Invoices & Orders (Period-Sensitive with All-Time Fallback) ──
   const salesTeamList = useMemo(() => {
-    return calculateSalesTeamList(filteredInvoices, filteredSalesOrders);
-  }, [filteredInvoices, filteredSalesOrders]);
+    return calculateSalesTeamList(filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders);
+  }, [filteredInvoices, filteredSalesOrders, allArInvoices, salesOrders]);
 
   return (
     <div
@@ -1672,12 +1690,25 @@ export default function FinanceManagerDashboardView({
                     Payment Receipts Verification
                   </span>
                   <span style={{ fontSize: '11.5px', color: PALETTE.slateMuted }}>
-                    Unverified bank transfers and UTR entries
+                    {(liveData.salesRecordedPayments?.length || 0) > 0
+                      ? `${liveData.salesRecordedPayments.length} pending bank transfer & UTR verification${liveData.salesRecordedPayments.length === 1 ? '' : 's'}`
+                      : 'All bank transfers and UTR entries verified'}
                   </span>
                 </div>
               </div>
-              <span style={{ background: '#16A34A', color: '#FFFFFF', padding: '4px 12px', borderRadius: '12px', fontSize: '12px', fontWeight: '800' }}>
-                Active
+              <span
+                style={{
+                  background: (liveData.salesRecordedPayments?.length || 0) > 0 ? '#DC2626' : '#16A34A',
+                  color: '#FFFFFF',
+                  padding: '4px 12px',
+                  borderRadius: '12px',
+                  fontSize: '12px',
+                  fontWeight: '800'
+                }}
+              >
+                {(liveData.salesRecordedPayments?.length || 0) > 0
+                  ? `${liveData.salesRecordedPayments.length} Pending`
+                  : 'All Verified'}
               </span>
             </div>
 

@@ -340,14 +340,15 @@ export const calculateDynamicMetrics = (
   periodComparison,
   allArInvoices = [],
   livePayments = [],
-  rangeBounds = null
+  rangeBounds = null,
+  salesOrders = []
 ) => {
   let revSum = 0;
   let collSum = 0;
-  let outSum = 0;
-  let overdueSum = 0;
-  let overdueCount = 0;
-  let unpaidCount = 0;
+  let periodOutSum = 0;
+  let periodOverdueSum = 0;
+  let periodOverdueCount = 0;
+  let periodUnpaidCount = 0;
 
   const now = new Date();
 
@@ -374,10 +375,10 @@ export const calculateDynamicMetrics = (
 
       revSum += invAmt;
       collSum += rcvd;
-      outSum += out;
+      periodOutSum += out;
 
       if (out > 0) {
-        unpaidCount++;
+        periodUnpaidCount++;
         let dueDate = null;
         if (inv.dueDate) {
           dueDate = new Date(inv.dueDate);
@@ -386,8 +387,8 @@ export const calculateDynamicMetrics = (
           dueDate = new Date(new Date(inv.invoiceDate).getTime() + days * 86400000);
         }
         if (dueDate && !isNaN(dueDate.getTime()) && dueDate < now) {
-          overdueSum += out;
-          overdueCount++;
+          periodOverdueSum += out;
+          periodOverdueCount++;
         }
       }
     });
@@ -430,9 +431,6 @@ export const calculateDynamicMetrics = (
 
     if (hasDateSpecificReceipts && collectionsInBounds > 0) {
       collSum = collectionsInBounds;
-      // Reconcile so Total Invoiced = Realized Collections + Total Outstanding Dues
-      outSum = Math.max(0, revSum - collSum);
-      overdueSum = Math.min(overdueSum, outSum);
     }
 
   } else if (activeOrders.length > 0) {
@@ -447,10 +445,10 @@ export const calculateDynamicMetrics = (
 
       revSum += tot;
       collSum += paid;
-      outSum += out;
+      periodOutSum += out;
 
       if (out > 0) {
-        unpaidCount++;
+        periodUnpaidCount++;
         let due = null;
         if (o.paymentDueDate || o.payment_due_date) {
           due = new Date(o.paymentDueDate || o.payment_due_date);
@@ -459,8 +457,8 @@ export const calculateDynamicMetrics = (
           due = new Date(new Date(o.orderDate || o.createdAt).getTime() + days * 86400000);
         }
         if (due && !isNaN(due.getTime()) && due < now) {
-          overdueSum += out;
-          overdueCount++;
+          periodOverdueSum += out;
+          periodOverdueCount++;
         }
       }
     });
@@ -481,18 +479,90 @@ export const calculateDynamicMetrics = (
       });
       if (hasOrderPmts && orderPmtsInBounds > 0) {
         collSum = orderPmtsInBounds;
-        outSum = Math.max(0, revSum - collSum);
-        overdueSum = Math.min(overdueSum, outSum);
       }
     }
   }
 
+  // ── Cumulative Balance Sheet Metrics across all active uncancelled records ──
+  const allActiveInvoices = (allArInvoices && allArInvoices.length > 0 ? allArInvoices : activeInvoices).filter(inv => {
+    const st = String(inv.status || '').toUpperCase();
+    return st !== 'CANCELLED' && st !== 'CANCEL';
+  });
+
+  const allActiveOrders = (salesOrders && salesOrders.length > 0 ? salesOrders : activeOrders).filter(o => {
+    const st = String(o.status || '').toUpperCase();
+    return st !== 'CANCELLED' && st !== 'CANCEL';
+  });
+
+  let totalOutstandingAllTime = 0;
+  let totalOverdueAllTime = 0;
+  let allTimeOverdueCount = 0;
+  let allTimeUnpaidCount = 0;
+
+  if (allActiveInvoices.length > 0) {
+    allActiveInvoices.forEach(inv => {
+      const invAmt = Number(inv.invoiceAmount || 0);
+      const rcvd = Number(inv.amtRcvd || 0);
+      const out = Number(
+        inv.outstanding !== undefined && inv.outstanding !== null
+          ? inv.outstanding
+          : Math.max(0, invAmt - rcvd)
+      );
+      if (out > 0) {
+        totalOutstandingAllTime += out;
+        allTimeUnpaidCount++;
+        let dueDate = null;
+        if (inv.dueDate) {
+          dueDate = new Date(inv.dueDate);
+        } else if (inv.invoiceDate) {
+          const days = Number(inv.paymentTermDays) || 30;
+          dueDate = new Date(new Date(inv.invoiceDate).getTime() + days * 86400000);
+        }
+        if (dueDate && !isNaN(dueDate.getTime()) && dueDate < now) {
+          totalOverdueAllTime += out;
+          allTimeOverdueCount++;
+        }
+      }
+    });
+  } else if (allActiveOrders.length > 0) {
+    allActiveOrders.forEach(o => {
+      const tot = Number(o.totalAmount || o.grand_total || 0);
+      const paid = Number(o.paidAmount || o.verified_paid_amount || 0);
+      const out = Number(
+        o.outstandingAmount !== undefined && o.outstandingAmount !== null && Number(o.outstandingAmount) > 0
+          ? o.outstandingAmount
+          : Math.max(0, tot - paid)
+      );
+      if (out > 0) {
+        totalOutstandingAllTime += out;
+        allTimeUnpaidCount++;
+        let due = null;
+        if (o.paymentDueDate || o.payment_due_date) {
+          due = new Date(o.paymentDueDate || o.payment_due_date);
+        } else if (o.orderDate || o.createdAt) {
+          const days = Number(o.paymentTermDays) || 30;
+          due = new Date(new Date(o.orderDate || o.createdAt).getTime() + days * 86400000);
+        }
+        if (due && !isNaN(due.getTime()) && due < now) {
+          totalOverdueAllTime += out;
+          allTimeOverdueCount++;
+        }
+      }
+    });
+  }
+
+  // Display cumulative company dues so receivables and overdue balances are never artificially 0
+  const outSum = totalOutstandingAllTime > 0 ? totalOutstandingAllTime : periodOutSum;
+  const overdueSum = totalOverdueAllTime > 0 ? totalOverdueAllTime : periodOverdueSum;
+  const unpaidCount = totalOutstandingAllTime > 0 ? allTimeUnpaidCount : periodUnpaidCount;
+  const overdueCount = totalOutstandingAllTime > 0 ? allTimeOverdueCount : periodOverdueCount;
+
   revSum = Number(revSum.toFixed(2));
   collSum = Number(collSum.toFixed(2));
-  outSum = Number(outSum.toFixed(2));
-  overdueSum = Number(overdueSum.toFixed(2));
 
-  const effNum = revSum > 0 ? Number(((collSum / revSum) * 100).toFixed(1)) : 0;
+  const effNum = revSum > 0
+    ? Number(Math.min(100, Math.max(0, (collSum / revSum) * 100)).toFixed(1))
+    : (outSum > 0 ? Number(Math.min(100, Math.max(0, (collSum / (collSum + outSum)) * 100)).toFixed(1)) : 100);
   const effRatio = effNum.toFixed(1);
 
   // Filter purchase orders to open/pending POs with pending balances
@@ -519,6 +589,8 @@ export const calculateDynamicMetrics = (
     outstandingReceivablesRaw: outSum,
     overdueAmountStr: formatINR(overdueSum),
     overdueAmountRaw: overdueSum,
+    periodOutstandingRaw: periodOutSum,
+    periodOverdueRaw: periodOverdueSum,
     unpaidInvoicesCount: unpaidCount,
     overdueInvoicesCount: overdueCount,
     collectionEfficiencyStr: `${effRatio}%`,
@@ -609,37 +681,72 @@ export const calculateAgingBreakdownData = (allArInvoices = [], salesOrders = []
   }));
 };
 
-// ── Chart 4: Expense Allocation Donut ──
-export const calculateExpenseAllocationData = (dynamicMetrics, filteredExpenses = []) => {
-  const vendorPay = dynamicMetrics?.vendorPaymentsDueRaw || 0;
-  const gstTax = 0;
-  const totalExpensesLogged = filteredExpenses.reduce((sum, expense) => sum + Number(expense.amount || 0), 0);
-  const payroll = 0;
-  const operations = totalExpensesLogged;
-  const admin = 0;
+// ── Chart 4: Expense Allocation Donut (Strictly Dynamic from Real Expenses & Payroll) ──
+export const calculateExpenseAllocationData = (dynamicMetrics, filteredExpenses = [], allExpenses = [], payrollList = []) => {
+  const vendorPay = Number(dynamicMetrics?.vendorPaymentsDueRaw || 0);
+  let gstTax = 0;
+  let payroll = 0;
+  let operations = 0;
+  let admin = 0;
+
+  const expensePool = (filteredExpenses && filteredExpenses.length > 0) ? filteredExpenses : (allExpenses || []);
+
+  expensePool.forEach((expense) => {
+    const amt = Number(expense.amount || 0);
+    if (amt <= 0) return;
+    const catName = String(
+      expense.category?.name ||
+      expense.categoryName ||
+      expense.header?.name ||
+      expense.category ||
+      expense.header ||
+      expense.description ||
+      ''
+    ).toLowerCase();
+
+    if (/tax|gst|duty|tds|cess|statutory/i.test(catName)) {
+      gstTax += amt;
+    } else if (/salary|payroll|wages|stipend|bonus|remuneration/i.test(catName)) {
+      payroll += amt;
+    } else if (/admin|office|stationery|rent|utility|electricity|internet|software|legal|consult/i.test(catName)) {
+      admin += amt;
+    } else {
+      operations += amt;
+    }
+  });
+
+  if (Array.isArray(payrollList) && payrollList.length > 0) {
+    const payrollSum = payrollList.reduce((sum, p) => sum + Number(p.netSalary || p.totalAmount || p.amount || p.grossSalary || 0), 0);
+    if (payrollSum > 0) {
+      payroll += payrollSum;
+    }
+  }
 
   const total = vendorPay + payroll + operations + admin + gstTax;
 
   return [
-    { name: 'Statutory GST & Taxes', value: gstTax, color: PALETTE.blue, share: `${Math.round((gstTax / Math.max(1, total)) * 100)}%` },
-    { name: 'Staff Salaries & Payroll', value: payroll, color: PALETTE.purple, share: `${Math.round((payroll / Math.max(1, total)) * 100)}%` },
-    { name: 'Operations & Logistics', value: operations, color: PALETTE.emerald, share: `${Math.round((operations / Math.max(1, total)) * 100)}%` },
-    { name: 'Office & Administration', value: admin, color: PALETTE.amber, share: `${Math.round((admin / Math.max(1, total)) * 100)}%` },
-    { name: 'Vendor Procurement Orders', value: vendorPay, color: PALETTE.rose, share: `${Math.round((vendorPay / Math.max(1, total)) * 100)}%` },
+    { name: 'Statutory GST & Taxes', value: Number(gstTax.toFixed(2)), color: PALETTE.blue, share: `${Math.round((gstTax / Math.max(1, total)) * 100)}%` },
+    { name: 'Staff Salaries & Payroll', value: Number(payroll.toFixed(2)), color: PALETTE.purple, share: `${Math.round((payroll / Math.max(1, total)) * 100)}%` },
+    { name: 'Operations & Logistics', value: Number(operations.toFixed(2)), color: PALETTE.emerald, share: `${Math.round((operations / Math.max(1, total)) * 100)}%` },
+    { name: 'Office & Administration', value: Number(admin.toFixed(2)), color: PALETTE.amber, share: `${Math.round((admin / Math.max(1, total)) * 100)}%` },
+    { name: 'Vendor Procurement Orders', value: Number(vendorPay.toFixed(2)), color: PALETTE.rose, share: `${Math.round((vendorPay / Math.max(1, total)) * 100)}%` },
   ];
 };
 
-// ── Top 5 Debtors List ──
-export const calculateTopPendingCustomers = (filteredInvoices = [], filteredSalesOrders = []) => {
+// ── Top 5 Debtors List (Evaluated across real cumulative company balances) ──
+export const calculateTopPendingCustomers = (filteredInvoices = [], filteredSalesOrders = [], allArInvoices = [], salesOrders = []) => {
   const customerMap = new Map();
-  const activeInvoices = filteredInvoices.length > 0 ? filteredInvoices : [];
-  const activeOrders = filteredSalesOrders.length > 0 ? filteredSalesOrders : [];
+  const invoicePool = (allArInvoices && allArInvoices.length > 0) ? allArInvoices : (filteredInvoices || []);
+  const orderPool = (salesOrders && salesOrders.length > 0) ? salesOrders : (filteredSalesOrders || []);
+
+  const activeInvoices = invoicePool.filter(inv => !['CANCELLED', 'CANCEL'].includes(String(inv.status || '').toUpperCase()));
+  const activeOrders = orderPool.filter(o => !['CANCELLED', 'CANCEL'].includes(String(o.status || '').toUpperCase()));
 
   if (activeInvoices.length > 0) {
     activeInvoices.forEach((inv) => {
       const out = Number(inv.outstanding !== undefined ? inv.outstanding : Math.max(0, Number(inv.invoiceAmount || 0) - Number(inv.amtRcvd || 0)));
       if (out <= 0) return;
-      const name = inv.companyName || 'Client';
+      const name = (inv.companyName || 'Client').trim();
 
       const existing = customerMap.get(name) || { name, totalBal: 0, count: 0, maxDays: 0 };
       const d = inv.dueDate || inv.invoiceDate;
@@ -658,7 +765,7 @@ export const calculateTopPendingCustomers = (filteredInvoices = [], filteredSale
       const paid = Number(o.paidAmount || 0);
       const out = Number(o.outstandingAmount !== undefined ? o.outstandingAmount : Math.max(0, tot - paid));
       if (out <= 0) return;
-      const name = o.customer?.companyName || 'Client';
+      const name = (o.customer?.companyName || 'Client').trim();
 
       const existing = customerMap.get(name) || { name, totalBal: 0, count: 0, maxDays: 0 };
       customerMap.set(name, {
@@ -687,14 +794,17 @@ export const calculateTopPendingCustomers = (filteredInvoices = [], filteredSale
 };
 
 // ── Sales Team Attribution List ──
-export const calculateSalesTeamList = (filteredInvoices = [], filteredSalesOrders = []) => {
+export const calculateSalesTeamList = (filteredInvoices = [], filteredSalesOrders = [], allArInvoices = [], salesOrders = []) => {
   const repMap = new Map();
-  const activeInvoices = filteredInvoices.length > 0 ? filteredInvoices : [];
-  const activeOrders = filteredSalesOrders.length > 0 ? filteredSalesOrders : [];
+  const invoicePool = (filteredInvoices && filteredInvoices.length > 0) ? filteredInvoices : (allArInvoices || []);
+  const orderPool = (filteredSalesOrders && filteredSalesOrders.length > 0) ? filteredSalesOrders : (salesOrders || []);
+
+  const activeInvoices = invoicePool.filter(inv => !['CANCELLED', 'CANCEL'].includes(String(inv.status || '').toUpperCase()));
+  const activeOrders = orderPool.filter(o => !['CANCELLED', 'CANCEL'].includes(String(o.status || '').toUpperCase()));
 
   if (activeInvoices.length > 0) {
     activeInvoices.forEach((inv) => {
-      const rep = inv.salesPerson || 'Sales Team';
+      const rep = (inv.salesPerson || '').trim() || 'Sales Team';
       const existing = repMap.get(rep) || { name: rep, count: 0, totalVal: 0, received: 0 };
       repMap.set(rep, {
         name: rep,
@@ -706,7 +816,7 @@ export const calculateSalesTeamList = (filteredInvoices = [], filteredSalesOrder
     });
   } else if (activeOrders.length > 0) {
     activeOrders.forEach((o) => {
-      const rep = o.salesExecutive?.name || o.salesExecutive?.email || 'Sales Executive';
+      const rep = (o.salesExecutive?.name || o.salesExecutive?.email || '').trim() || 'Sales Executive';
       const existing = repMap.get(rep) || { name: rep, count: 0, totalVal: 0, received: 0 };
       repMap.set(rep, {
         name: rep,
@@ -725,6 +835,7 @@ export const calculateSalesTeamList = (filteredInvoices = [], filteredSalesOrder
     .map((r) => {
       const initials = r.name
         .split(' ')
+        .filter(Boolean)
         .map((part) => part[0])
         .join('')
         .toUpperCase()
