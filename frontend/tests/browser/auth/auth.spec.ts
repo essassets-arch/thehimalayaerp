@@ -242,4 +242,22 @@ test.describe('Browser Authentication Lifecycle & Security', () => {
     await context.close();
   });
 
+  test('7. Session Expired Notice UI Banner', async ({ browser }) => {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+
+    await page.goto('/login?reason=session_expired');
+    await page.waitForLoadState('networkidle');
+
+    await expect(page.getByText('Your session has expired. Please sign in again to continue.')).toBeVisible();
+    await expect(page.getByTestId('login-email')).toBeVisible();
+
+    await page.goto('/login?reason=session_revoked');
+    await page.waitForLoadState('networkidle');
+
+    await expect(page.getByText('Your session was terminated by an administrator. Please sign in again.')).toBeVisible();
+
+    await context.close();
+  });
+
 });

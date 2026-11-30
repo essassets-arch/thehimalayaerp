@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import { KeyRound, Mail, ShieldCheck, Eye, EyeOff } from 'lucide-react';
+import { KeyRound, Mail, ShieldCheck, Eye, EyeOff, Lock } from 'lucide-react';
 
 function getDefaultPath(role: string): string {
   const map: Record<string, string> = {
