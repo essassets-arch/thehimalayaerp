@@ -2,14 +2,10 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Target, TrendingUp, DollarSign, Award, Users, AlertTriangle,
+  Target, TrendingUp, DollarSign, Users, AlertTriangle,
   Plus, Search, RefreshCw, Eye, Edit2, Trash2, Calendar, CheckCircle2,
   FileSpreadsheet, ArrowUpRight, ArrowDownRight, Clock, ShieldCheck, ChevronRight
 } from 'lucide-react';
-import {
-  ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid,
-  Tooltip, ResponsiveContainer, Cell
-} from 'recharts';
 import './TargetManagement.css';
 import { exportToExcel } from '../../../../services/export.service';
 
@@ -52,11 +48,6 @@ export default function SalesTargetManagementView({
   const [periodFilter, setPeriodFilter] = useState('ALL'); // 'ALL' | 'Monthly' | 'Quarterly' | 'Yearly'
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'ACHIEVED' | 'ON_TRACK' | 'ATTENTION' | 'BEHIND'
   const [salespersonFilter, setSalespersonFilter] = useState('ALL'); // 'ALL' | 'CORE' | 'SUPER' | salespersonId
-  const [isClientMounted, setIsClientMounted] = useState(false);
-
-  useEffect(() => {
-    setIsClientMounted(true);
-  }, []);
 
   // Live Users & Orders fetched directly from backend to ensure 100% dynamic telemetry
   const [liveUsers, setLiveUsers] = useState([]);
@@ -520,23 +511,6 @@ export default function SalesTargetManagementView({
   const countOnTrack = enrichedTargets.filter(t => t.pct >= 80 && t.pct < 100).length;
   const countBehind = enrichedTargets.filter(t => t.pct < 80).length;
 
-  // Leaderboard ranking
-  const leaderboard = useMemo(() => {
-    return [...enrichedTargets]
-      .sort((a, b) => b.achieved - a.achieved)
-      .slice(0, 5);
-  }, [enrichedTargets]);
-
-  // Chart data for Target vs Actual
-  const chartData = useMemo(() => {
-    return enrichedTargets.slice(0, 8).map(t => ({
-      name: String(t.salespersonName || 'Rep').split(' ')[0] || 'Rep',
-      Target: (Number(t.targetAmount) || 0) / 100000,
-      Achieved: (Number(t.achieved) || 0) / 100000,
-      pct: t.pct || 0
-    }));
-  }, [enrichedTargets]);
-
   // Open Create Modal
   const handleOpenCreate = () => {
     const defaultPerson = salesPersonnelData.core[0] || salesPersonnelData.all[0] || { id: 'sales-1', name: 'Sales One' };
@@ -883,101 +857,6 @@ export default function SalesTargetManagementView({
           <div className="tm-kpi-footer">
             <span>{countAchieved} Hit · {countOnTrack} Track · {countBehind} Lag</span>
             <span className="tm-trend-badge tm-trend-neutral">Reps Benchmarked</span>
-          </div>
-        </div>
-      </div>
-
-      {/* ── Visual Intelligence & Leaderboard ── */}
-      <div className="tm-analytics-grid">
-        {/* Target vs Actual Chart */}
-        <div className="tm-card">
-          <div className="tm-card-header">
-            <div>
-              <h3 className="tm-card-title">
-                <TrendingUp size={18} style={{ color: '#3b82f6' }} />
-                Target vs Actual Confirmed Revenue (₹ Lakhs)
-              </h3>
-              <div className="tm-card-subtitle">Real-time comparison across active sales personnel</div>
-            </div>
-          </div>
-          <div className="tm-card-body" style={{ height: '280px' }}>
-            {!isClientMounted ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#94a3b8' }}>
-                Loading analytics telemetry...
-              </div>
-            ) : chartData.length === 0 ? (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: '100%', color: '#94a3b8' }}>
-                No active targets to display in telemetry chart.
-              </div>
-            ) : (
-              <ResponsiveContainer width="100%" height="100%">
-                <ComposedChart data={chartData} margin={{ top: 10, right: 10, left: -10, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" vertical={false} />
-                  <XAxis dataKey="name" stroke="#64748b" fontSize={11} tickLine={false} />
-                  <YAxis stroke="#64748b" fontSize={11} tickLine={false} unit="L" />
-                  <Tooltip
-                    formatter={(val, name) => [`₹${(Number(val) * 100000).toLocaleString('en-IN')}`, name]}
-                    contentStyle={{ background: '#0f172a', border: 'none', borderRadius: '8px', color: '#fff', fontSize: '12px' }}
-                  />
-                  <Bar dataKey="Target" fill="#cbd5e1" radius={[4, 4, 0, 0]} barSize={20} />
-                  <Bar dataKey="Achieved" radius={[4, 4, 0, 0]} barSize={20}>
-                    {chartData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.pct >= 80 ? '#10b981' : '#3b82f6'} />
-                    ))}
-                  </Bar>
-                  <Line type="monotone" dataKey="Achieved" stroke="#f59e0b" strokeWidth={2} dot={{ r: 3 }} />
-                </ComposedChart>
-              </ResponsiveContainer>
-            )}
-          </div>
-        </div>
-
-        {/* Sales Leaderboard */}
-        <div className="tm-card">
-          <div className="tm-card-header">
-            <div>
-              <h3 className="tm-card-title">
-                <Award size={18} style={{ color: '#eab308' }} />
-                Sales Performance Leaderboard
-              </h3>
-              <div className="tm-card-subtitle">Ranked by verified confirmed revenue</div>
-            </div>
-          </div>
-          <div className="tm-card-body" style={{ overflowY: 'auto', maxHeight: '280px' }}>
-            {leaderboard.length === 0 ? (
-              <div style={{ textAlign: 'center', padding: '32px 0', color: '#94a3b8', fontSize: '13px' }}>
-                No sales targets recorded.
-              </div>
-            ) : (
-              <div className="tm-leaderboard-list">
-                {leaderboard.map((item, index) => {
-                  const rankClass = index === 0 ? 'tm-rank-1' : index === 1 ? 'tm-rank-2' : index === 2 ? 'tm-rank-3' : 'tm-rank-other';
-                  const medal = index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `${index + 1}`;
-                  return (
-                    <div key={item.id} className="tm-leader-item">
-                      <div className={`tm-leader-rank ${rankClass}`}>{medal}</div>
-                      <div className="tm-leader-info">
-                        <div className="tm-leader-avatar">
-                          {(item.salespersonName || 'Sales Rep').charAt(0).toUpperCase()}
-                        </div>
-                        <div style={{ minWidth: 0 }}>
-                          <div className="tm-leader-name">{item.salespersonName || 'Sales Rep'}</div>
-                          <div className="tm-leader-meta">
-                            {item.qualifyingOrders?.length || 0} Orders · {item.period || 'Monthly'}
-                          </div>
-                        </div>
-                      </div>
-                      <div className="tm-leader-stats">
-                        <div className="tm-leader-amount">{formatCurrency(item.achieved)}</div>
-                        <span className={`tm-badge ${item.status?.class || 'tm-badge-behind'}`} style={{ fontSize: '10px', padding: '1px 6px' }}>
-                          {item.pct}%
-                        </span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
           </div>
         </div>
       </div>

@@ -330,30 +330,32 @@ export default function HRSOPsView({ roleMode = 'HR' } = {}) {
       <div className={styles.heroBanner}>
         <div className={styles.heroContent}>
           <div className={styles.heroIconWrap}>
-            <Bookmark size={28} />
+            <Bookmark size={26} />
           </div>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div className={styles.heroTextGroup}>
+            <div className={styles.heroTitleRow}>
               <h1 className={styles.heroTitle}>Human Resources Forms & SOPs</h1>
-              <span className={styles.heroTag}>ISO 9001:2015</span>
-              <span className={styles.heroTag}>Doc: {docControl.documentNo}</span>
-              <span className={styles.heroTag}>Rev: {docControl.revisionNo}</span>
-              {roleMode === 'PLANT_HEAD' && (
-                <span className={styles.heroTag} style={{ background: '#059669', color: '#ffffff', border: '1px solid #10b981', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                  ⚡ Plant Head & HR Synced
-                </span>
-              )}
+              <div className={styles.heroTags}>
+                <span className={styles.heroTag}>ISO 9001:2015</span>
+                <span className={styles.heroTag}>Doc: {docControl.documentNo}</span>
+                <span className={styles.heroTag}>Rev: {docControl.revisionNo}</span>
+                {roleMode === 'PLANT_HEAD' && (
+                  <span className={styles.heroTag} style={{ background: '#059669', color: '#ffffff', border: '1px solid #10b981', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                    ⚡ Plant Head & HR Synced
+                  </span>
+                )}
+              </div>
             </div>
             <p className={styles.heroSubtitle}>
               <span>{docControl.company}</span>
               <span>•</span>
               <span>{docControl.department}</span>
               <span>•</span>
-              <span style={{ color: '#38bdf8' }}>{forms.length} Standard Operating Formats</span>
+              <span style={{ color: '#38bdf8', fontWeight: 600 }}>{forms.length} Standard Operating Formats</span>
               {roleMode === 'PLANT_HEAD' && (
                 <>
                   <span>•</span>
-                  <span style={{ color: '#34d399' }}>Live Unified Storage</span>
+                  <span style={{ color: '#34d399', fontWeight: 600 }}>Live Unified Storage</span>
                 </>
               )}
             </p>
@@ -361,7 +363,8 @@ export default function HRSOPsView({ roleMode = 'HR' } = {}) {
         </div>
 
         <div className={styles.heroActions}>
-          <button 
+          <button
+            type="button"
             className={styles.btnSecondary}
             onClick={() => {
               downloadMasterManualPDF(docControl);
@@ -371,25 +374,27 @@ export default function HRSOPsView({ roleMode = 'HR' } = {}) {
           >
             <Download size={15} /> Download Master Manual (PDF)
           </button>
-          <button 
-            className={styles.btnGhost}
+          <button
+            type="button"
+            className={styles.btnHeroGlass}
             onClick={() => {
               printMasterManual(docControl);
               showToast('Opening Print Preview for Master Forms Manual...');
             }}
             title="Print Complete Blank HR Forms Manual"
-            style={{ color: '#fff', borderColor: 'rgba(255,255,255,0.25)' }}
           >
             <Printer size={15} /> Print Master Manual
           </button>
-          <button 
+          <button
+            type="button"
             className={styles.btnSecondary}
             onClick={() => setIsDocControlModalOpen(true)}
             title="View Document Control Master Specification"
           >
-            <ShieldCheck size={16} /> Document Control
+            <ShieldCheck size={15} /> Document Control
           </button>
-          <button 
+          <button
+            type="button"
             className={styles.btnPrimary}
             onClick={() => setIsNewSOPModalOpen(true)}
           >
