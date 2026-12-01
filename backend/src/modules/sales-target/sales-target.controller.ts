@@ -39,8 +39,7 @@ export class SalesTargetController {
       .toUpperCase()
       .replace(/[\s-]+/g, '_');
     const isAdmin = ['SUPER_ADMIN', 'ADMIN', 'SALES_ADMIN', 'SUPER_USER'].includes(roleCode);
-    const data = await this.service.findAll(isAdmin ? undefined : userId);
-    return { data };
+    return this.service.findAllWithContext(isAdmin ? undefined : userId);
   }
 
   @Get('dashboard')

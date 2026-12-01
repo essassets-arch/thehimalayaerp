@@ -332,74 +332,69 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
     }
   }, [adminData?.companies]);
 
-  const DEFAULT_INITIAL_TARGETS = useMemo(() => [
-    {
-      id: 'TGT-2026-001',
-      salespersonId: 'rahul-patel',
-      salespersonName: 'Rahul Patel',
-      fy: 'FY 2026-27',
-      period: 'Monthly',
-      startDate: '2026-07-01',
-      endDate: '2026-07-31',
-      targetAmount: 10000000,
-      remarks: 'July Sales Target for Infrastructure Projects',
-      status: 'ACTIVE'
-    },
-    {
-      id: 'TGT-2026-002',
-      salespersonId: 'amit-shah',
-      salespersonName: 'Amit Shah',
-      fy: 'FY 2026-27',
-      period: 'Monthly',
-      startDate: '2026-07-01',
-      endDate: '2026-07-31',
-      targetAmount: 5000000,
-      remarks: 'July Target for Construction & Hume Pipes',
-      status: 'ACTIVE'
-    },
-    {
-      id: 'TGT-2026-003',
-      salespersonId: 'neha-patel',
-      salespersonName: 'Neha Patel',
-      fy: 'FY 2026-27',
-      period: 'Monthly',
-      startDate: '2026-07-01',
-      endDate: '2026-07-31',
-      targetAmount: 8000000,
-      remarks: 'July Target for Telecom & FRP Chambers',
-      status: 'ACTIVE'
-    }
-  ], []);
-
   const [salesTargets, setSalesTargets] = useState([]);
+  const [salesTargetReps, setSalesTargetReps] = useState([]);
+  const [unassignedSalesReps, setUnassignedSalesReps] = useState([]);
+  const [salesTargetsLoading, setSalesTargetsLoading] = useState(false);
+
+  const loadSalesTargets = useCallback(async () => {
+    setSalesTargetsLoading(true);
+    try {
+      const res = await apiClient.get('/backend/sales-targets');
+      const payload = res?.data || {};
+      const targetList = Array.isArray(payload?.data)
+        ? payload.data
+        : (Array.isArray(payload) ? payload : []);
+
+      const mapped = targetList
+        .filter(t => t && t.status !== 'CANCELLED')
+        .map(t => ({
+          ...t,
+          id: t.id,
+          salespersonId: t.salespersonId,
+          salespersonName: t.salespersonName || t.salesperson?.name || 'Unknown Salesperson',
+          salespersonEmail: t.salespersonEmail || t.salesperson?.email || '',
+          salespersonRole: t.salespersonRole || t.salesperson?.role?.name || t.salesperson?.role?.code || '',
+          period: t.targetPeriod || t.period || 'Monthly',
+          startDate: typeof t.startDate === 'string'
+            ? t.startDate.slice(0, 10)
+            : (t.startDate ? new Date(t.startDate).toISOString().slice(0, 10) : ''),
+          endDate: typeof t.endDate === 'string'
+            ? t.endDate.slice(0, 10)
+            : (t.endDate ? new Date(t.endDate).toISOString().slice(0, 10) : ''),
+          targetAmount: Number(t.revenueTarget ?? t.targetAmount ?? 0),
+          achieved: Number(t.achieved ?? 0),
+          remaining: Number(t.remaining ?? 0),
+          achievement: Number(t.achievement ?? 0),
+          totalDays: Number(t.totalDays ?? 0),
+          daysRemaining: Number(t.daysRemaining ?? 0),
+          daysElapsed: Number(t.daysElapsed ?? 0),
+          requiredDaily: Number(t.requiredDaily ?? 0),
+          qualifyingOrdersCount: Number(t.qualifyingOrdersCount ?? (Array.isArray(t.qualifyingOrders) ? t.qualifyingOrders.length : 0)),
+          qualifyingOrders: Array.isArray(t.qualifyingOrders) ? t.qualifyingOrders : [],
+          remarks: t.remarks || '',
+          status: t.status || 'ACTIVE'
+        }));
+
+      setSalesTargets(mapped);
+      if (Array.isArray(payload?.salesReps)) {
+        setSalesTargetReps(payload.salesReps);
+      }
+      if (Array.isArray(payload?.unassignedReps)) {
+        setUnassignedSalesReps(payload.unassignedReps);
+      }
+    } catch (err) {
+      console.warn('Backend targets endpoint error:', err);
+    } finally {
+      setSalesTargetsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!view || view === 'sales-target') {
-      const loadTargets = async () => {
-        try {
-          const res = await apiClient.get('/backend/sales-targets');
-          const targetList = Array.isArray(res.data?.data) ? res.data.data : (Array.isArray(res.data) ? res.data : []);
-          
-          const mapped = targetList.map(t => ({
-            id: t.id,
-            salespersonId: t.salespersonId,
-            salespersonName: t.salesperson?.name || 'Unknown',
-            fy: 'FY 26-27',
-            period: t.targetPeriod || t.period || 'Monthly',
-            startDate: t.startDate ? new Date(t.startDate).toISOString().split('T')[0] : '2026-07-01',
-            endDate: t.endDate ? new Date(t.endDate).toISOString().split('T')[0] : '2026-07-31',
-            targetAmount: Number(t.revenueTarget || t.targetAmount || 0),
-            remarks: t.remarks || '',
-            status: t.status || 'ACTIVE'
-          })).filter(t => t.status !== 'CANCELLED');
-          setSalesTargets(mapped);
-        } catch (err) {
-          console.warn('Backend targets endpoint error or empty; maintaining empty targets.', err);
-        }
-      };
-      loadTargets();
+      loadSalesTargets();
     }
-  }, [view]);
+  }, [view, loadSalesTargets]);
 
   useEffect(() => {
     if (view === 'production-target') {
@@ -3915,13 +3910,16 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
       <SalesTargetManagementView
         salesTargets={salesTargets}
         setSalesTargets={setSalesTargets}
-        orders={allOrdersForTargetCalculations}
+        salesReps={salesTargetReps}
+        unassignedReps={unassignedSalesReps}
+        isLoading={salesTargetsLoading}
         usersList={usersList}
         apiClient={apiClient}
         showToast={showToast}
         fireSwal={fireSwal}
         queryClient={queryClient}
         onRefresh={() => {
+          loadSalesTargets();
           queryClient?.invalidateQueries({ queryKey: ['sales-target-dashboard'] });
           refetchAdminData?.();
         }}

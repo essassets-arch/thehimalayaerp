@@ -2,41 +2,64 @@
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
-  Target, TrendingUp, DollarSign, Users, AlertTriangle,
-  Plus, Search, RefreshCw, Eye, Edit2, Trash2, Calendar, CheckCircle2,
-  FileSpreadsheet, ArrowUpRight, ArrowDownRight, Clock, ShieldCheck, ChevronRight
+  Target, TrendingUp, DollarSign, Users,
+  Plus, Search, RefreshCw, Eye, Edit2, Trash2, CheckCircle2,
+  FileSpreadsheet, ArrowUpRight, ShieldCheck, UserX
 } from 'lucide-react';
 import './TargetManagement.css';
 import { exportToExcel } from '../../../../services/export.service';
 
-const ELIGIBLE_ORDER_STATUSES = [
-  'ORDER_CONFIRMED',
-  'CONFIRMED',
-  'SENT_TO_PLANT',
-  'SENT_TO_PLANT_HEAD',
-  'PLANT_APPROVED',
-  'PLANT_HEAD_ACCEPTED',
-  'PRODUCTION_PLANNED',
-  'READY_FOR_PRODUCTION',
-  'WORK_ORDER_CREATED',
-  'PRODUCTION_STARTED',
-  'IN_PRODUCTION',
-  'PRODUCTION_COMPLETED',
-  'QC_PENDING',
-  'QC_APPROVED',
-  'READY_FOR_DISPATCH',
-  'DISPATCH_CREATED',
-  'DISPATCHED',
-  'IN_TRANSIT',
-  'DELIVERED',
-  'ORDER_CLOSED',
-  'COMPLETED'
-];
+const WORD_TO_NUM = {
+  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
+};
+
+function formatLocalDate(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getPeriodDateRange(period) {
+  const now = new Date();
+  if (period === 'Quarterly') {
+    const q = Math.floor(now.getMonth() / 3);
+    return {
+      startDate: formatLocalDate(new Date(now.getFullYear(), q * 3, 1)),
+      endDate: formatLocalDate(new Date(now.getFullYear(), q * 3 + 3, 0))
+    };
+  }
+  if (period === 'Yearly') {
+    const fyStartYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    return {
+      startDate: formatLocalDate(new Date(fyStartYear, 3, 1)),
+      endDate: formatLocalDate(new Date(fyStartYear + 1, 2, 31))
+    };
+  }
+  // Monthly (default)
+  return {
+    startDate: formatLocalDate(new Date(now.getFullYear(), now.getMonth(), 1)),
+    endDate: formatLocalDate(new Date(now.getFullYear(), now.getMonth() + 1, 0))
+  };
+}
+
+function normalizeDate(d) {
+  if (!d) return '';
+  if (typeof d === 'string') return d.slice(0, 10);
+  try {
+    return formatLocalDate(new Date(d));
+  } catch {
+    return '';
+  }
+}
 
 export default function SalesTargetManagementView({
   salesTargets = [],
   setSalesTargets,
-  orders = [],
+  salesReps = [],
+  unassignedReps = [],
+  isLoading = false,
   usersList = [],
   apiClient,
   showToast,
@@ -44,61 +67,29 @@ export default function SalesTargetManagementView({
   queryClient,
   onRefresh
 }) {
+  const [activeTab, setActiveTab] = useState('ASSIGNED'); // 'ASSIGNED' | 'UNASSIGNED'
   const [searchQuery, setSearchQuery] = useState('');
   const [periodFilter, setPeriodFilter] = useState('ALL'); // 'ALL' | 'Monthly' | 'Quarterly' | 'Yearly'
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'ACHIEVED' | 'ON_TRACK' | 'ATTENTION' | 'BEHIND'
   const [salespersonFilter, setSalespersonFilter] = useState('ALL'); // 'ALL' | 'CORE' | 'SUPER' | salespersonId
 
-  // Live Users & Orders fetched directly from backend to ensure 100% dynamic telemetry
-  const [liveUsers, setLiveUsers] = useState([]);
-  const [liveOrders, setLiveOrders] = useState([]);
+  // Fallback live users fetch ONLY if backend salesReps wasn't provided by parent
+  const [fallbackUsers, setFallbackUsers] = useState([]);
 
   useEffect(() => {
     let isMounted = true;
-    if (apiClient) {
+    if (apiClient && (!Array.isArray(salesReps) || salesReps.length === 0)) {
       apiClient.get('/admin/users')
         .then(res => {
           const raw = res.data?.data || res.data?.users || res.data || [];
-          if (isMounted && Array.isArray(raw) && raw.length > 0) {
-            setLiveUsers(raw);
+          if (isMounted && Array.isArray(raw)) {
+            setFallbackUsers(raw);
           }
         })
         .catch(() => {});
     }
     return () => { isMounted = false; };
-  }, [apiClient]);
-
-  useEffect(() => {
-    let isMounted = true;
-    if (apiClient && (!orders || orders.length === 0)) {
-      apiClient.get('/sales/orders?limit=1000')
-        .then(res => {
-          const raw = Array.isArray(res.data?.data?.data)
-            ? res.data.data.data
-            : (Array.isArray(res.data?.data)
-              ? res.data.data
-              : (Array.isArray(res.data?.orders)
-                ? res.data.orders
-                : (Array.isArray(res.data) ? res.data : [])));
-          if (isMounted && Array.isArray(raw) && raw.length > 0) {
-            setLiveOrders(raw);
-          }
-        })
-        .catch(() => {});
-    }
-    return () => { isMounted = false; };
-  }, [apiClient, orders]);
-
-  // Combined source of users & orders
-  const activeUsersSource = useMemo(() => {
-    if (liveUsers.length > 0) return liveUsers;
-    return Array.isArray(usersList) && usersList.length > 0 ? usersList : [];
-  }, [liveUsers, usersList]);
-
-  const activeOrdersSource = useMemo(() => {
-    if (Array.isArray(orders) && orders.length > 0) return orders;
-    return liveOrders;
-  }, [orders, liveOrders]);
+  }, [apiClient, salesReps]);
 
   // Modals state
   const [showTargetModal, setShowTargetModal] = useState(false);
@@ -108,15 +99,17 @@ export default function SalesTargetManagementView({
   const [showVelocityModal, setShowVelocityModal] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Target Form state
+  const defaultMonthRange = useMemo(() => getPeriodDateRange('Monthly'), []);
+
+  // Target Form state (no hardcoded fake default amount — user enters real target)
   const [formData, setFormData] = useState({
     id: '',
     salespersonId: '',
     salespersonName: '',
     period: 'Monthly',
-    startDate: new Date().toISOString().split('T')[0],
-    endDate: new Date(Date.now() + 86400000 * 30).toISOString().split('T')[0],
-    targetAmount: 5000000,
+    startDate: defaultMonthRange.startDate,
+    endDate: defaultMonthRange.endDate,
+    targetAmount: '',
     remarks: ''
   });
 
@@ -129,16 +122,11 @@ export default function SalesTargetManagementView({
     }).format(Number(val) || 0);
   }, []);
 
-  const WORD_TO_NUM = {
-    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-    eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20
-  };
-
-  // Structured & Naturally Sorted Sales Personnel
+  // Structured & Naturally Sorted Real Active Sales Personnel (ZERO hardcoded mock fallback!)
   const salesPersonnelData = useMemo(() => {
     const isArchived = (u) => {
       if (!u) return true;
-      if (u.deletedAt || u.isArchived === true) return true;
+      if (u.deletedAt || u.isArchived === true || u.isActive === false) return true;
       if (String(u.status || '').toLowerCase() === 'archived') return true;
       const email = String(u.email || '').toLowerCase();
       const name = String(u.name || '').toLowerCase();
@@ -150,51 +138,37 @@ export default function SalesTargetManagementView({
       const roleCode = String(u.role?.code || '').toUpperCase();
       const roleName = String(u.role?.name || (typeof u.role === 'string' ? u.role : '')).toLowerCase();
       const email = String(u.email || '').toLowerCase();
-      const name = String(u.name || '').toLowerCase();
 
-      // Explicitly reject non-sales roles
-      const nonSalesKeywords = ['store', 'dispatch', 'finance', 'account', 'production', 'planner', 'plant', 'hr', 'quality', 'qc', 'back office', 'back_office'];
+      const nonSalesKeywords = [
+        'store', 'dispatch', 'finance', 'account', 'production', 'planner',
+        'plant', 'hr', 'quality', 'qc', 'back office', 'back_office',
+        'super_admin', 'super admin', 'director'
+      ];
       if (nonSalesKeywords.some(kw => roleName.includes(kw) || roleCode.includes(kw.toUpperCase().replace(/\s+/g, '_')))) {
         return false;
       }
+      if (roleCode === 'ADMIN' || roleName === 'admin') return false;
 
-      // True sales criteria
-      const isSalesRole = roleCode === 'SALES_EXECUTIVE' || roleCode === 'SUPER_SALES' || roleName.includes('sales');
-      const isSalesEmailOrName = email.includes('sales') || name.includes('sales') || email.includes('supersales') || name.includes('supersales') || email.includes('taher') || name.includes('taher');
-
-      return isSalesRole || isSalesEmailOrName;
+      return roleCode.includes('SALES') || roleName.includes('sales') || email.includes('sales') || email.includes('supersales');
     };
 
-    const eligible = activeUsersSource.filter(isSales);
-
-    const list = eligible.length > 0 ? eligible : [
-      { id: 'sales-1', name: 'Sales One', email: 'sales1@himalayaerp.com' },
-      { id: 'sales-2', name: 'Sales Two', email: 'sales2@himalayaerp.com' },
-      { id: 'sales-3', name: 'Sales Three', email: 'sales3@himalayaerp.com' },
-      { id: 'sales-4', name: 'Sales Four', email: 'sales4@himalayaerp.com' },
-      { id: 'sales-5', name: 'Sales Five', email: 'sales5@himalayaerp.com' },
-      { id: 'sales-6', name: 'Sales Six', email: 'sales6@himalayaerp.com' },
-      { id: 'sales-7', name: 'Sales Seven', email: 'sales7@himalayaerp.com' },
-      { id: 'sales-11', name: 'Sales Eleven', email: 'sales11@himalayaerp.com' },
-      { id: 'sales-12', name: 'Jyoti Sales 12', email: 'sales12@himalayaerp.com' },
-      { id: 'sales-13', name: 'Sales Thirteen', email: 'sales13@himalayaerp.com' },
-      { id: 'sales-14', name: 'Sales Fourteen', email: 'sales14@himalayaerp.com' },
-      { id: 'supersales-1', name: 'SuperSales One', email: 'supersales1@himalayaerp.com' },
-      { id: 'supersales-2', name: 'SuperSales Two', email: 'supersales2@himalayaerp.com' },
-      { id: 'taher-super', name: 'Taher Sir', email: 'taher@himalaya.com' }
-    ];
+    const rawList = (Array.isArray(salesReps) && salesReps.length > 0)
+      ? salesReps
+      : ((fallbackUsers.length > 0 ? fallbackUsers : (Array.isArray(usersList) ? usersList : [])).filter(isSales));
 
     const core = [];
     const superList = [];
     const other = [];
 
-    list.forEach(u => {
+    rawList.forEach(u => {
       const name = String(u.name || '').trim();
       const email = String(u.email || '').trim().toLowerCase();
       const nameLower = name.toLowerCase();
+      const roleCode = String(u.role?.code || '').toUpperCase();
 
-      // 1. Check Super Sales
-      const isSuper = email.includes('supersales') || nameLower.includes('super sales') || nameLower.includes('supersales') || nameLower.includes('taher');
+      const isSuper = roleCode.includes('SUPER_SALES') || roleCode.includes('SUPERSALES') ||
+        email.includes('supersales') || nameLower.includes('super sales') || nameLower.includes('supersales');
+
       if (isSuper) {
         let num = 99;
         const matchNum = email.match(/supersales(\d+)/) || nameLower.match(/supersales\s*(\d+)/);
@@ -214,12 +188,11 @@ export default function SalesTargetManagementView({
           email: u.email,
           num,
           group: 'SUPER',
-          displayLabel: `SuperSales ${num < 99 ? num : ''} — ${name} (${email || 'rep'})`.replace(/\s+/g, ' ')
+          displayLabel: `${name} (${email || 'Super Sales'})`
         });
         return;
       }
 
-      // 2. Check Core Sales (strictly Sales 1 to 14)
       let coreNum = null;
       const matchCoreEmail = email.match(/^sales(\d+)@/);
       if (matchCoreEmail) {
@@ -245,12 +218,11 @@ export default function SalesTargetManagementView({
           email: u.email,
           num: coreNum,
           group: 'CORE',
-          displayLabel: `Sales ${coreNum} — ${name} (${email || 'rep'})`
+          displayLabel: `${name} (${email || 'Sales'})`
         });
         return;
       }
 
-      // 3. Other Sales Representatives
       other.push({
         id: u.id,
         name: u.name,
@@ -261,7 +233,6 @@ export default function SalesTargetManagementView({
       });
     });
 
-    // Natural numeric sorting
     core.sort((a, b) => a.num - b.num);
     superList.sort((a, b) => a.num - b.num);
     other.sort((a, b) => a.name.localeCompare(b.name));
@@ -272,87 +243,46 @@ export default function SalesTargetManagementView({
       superList,
       other
     };
-  }, [activeUsersSource]);
+  }, [salesReps, fallbackUsers, usersList]);
 
   const salesPersonnel = salesPersonnelData.all;
 
-  // Date String Normalizer
-  const normalizeDate = (d) => {
-    if (!d) return '';
-    if (typeof d === 'string') return d.split('T')[0];
-    try {
-      return new Date(d).toISOString().split('T')[0];
-    } catch {
-      return '';
-    }
-  };
-
-  // Enriched Target Rows with Live Qualifying Orders & Velocity across ALL sales personnel
+  // Authoritative Server-Computed Target Rows ONLY (ZERO fake ₹50L benchmark fabrication!)
   const enrichedTargets = useMemo(() => {
-    const allReps = salesPersonnelData.all;
-    if (allReps.length === 0) return [];
+    const existingTargets = Array.isArray(salesTargets)
+      ? salesTargets.filter(t => t && t.status !== 'CANCELLED')
+      : [];
 
-    const existingTargets = Array.isArray(salesTargets) ? salesTargets.filter(Boolean) : [];
-    const rows = [];
-    const processedRepIds = new Set();
-    const processedEmails = new Set();
-
-    // 1. Process all explicitly saved targets from database
-    existingTargets.forEach(t => {
+    return existingTargets.map(t => {
       const salespersonId = String(t.salespersonId || t.salesperson_id || t.userId || '');
-      processedRepIds.add(salespersonId);
-      const repMatch = allReps.find(u =>
-        String(u.id) === salespersonId ||
-        (t.salesperson?.email && u.email && u.email.toLowerCase() === t.salesperson.email.toLowerCase()) ||
-        (t.salespersonName && u.name && u.name.toLowerCase() === t.salespersonName.toLowerCase())
-      );
-      if (repMatch) {
-        processedRepIds.add(String(repMatch.id));
-        if (repMatch.email) processedEmails.add(repMatch.email.toLowerCase());
-      }
-      const salespersonName =
-        (t.salespersonName && t.salespersonName !== 'Unknown')
-          ? t.salespersonName
-          : (t.salesperson?.name || repMatch?.name || 'Sales Representative');
-      const salespersonEmail = t.salesperson?.email || repMatch?.email || '';
-      if (salespersonEmail) processedEmails.add(salespersonEmail.toLowerCase());
-      const startDate = normalizeDate(t.startDate || t.start_date || t.periodStart) || new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString().split('T')[0];
-      const endDate = normalizeDate(t.endDate || t.end_date || t.periodEnd) || new Date(new Date().getFullYear(), new Date().getMonth() + 1, 0).toISOString().split('T')[0];
-      const targetAmount = Number(t.targetAmount || t.revenueTarget || 0);
-
-      // Find qualifying orders
-      const qualifyingOrders = (activeOrdersSource || []).filter(o => {
-        if (!o || typeof o !== 'object') return false;
-
-        const orderSalesId = String(o.salespersonId || o.salesperson_id || o.salesExecutiveId || o.salesExecutive?.id || o.createdById || '');
-        const orderSalesName = String(o.salesperson || o.salesExecutive?.name || o.salesExecutive || o.createdByName || '').toLowerCase();
-        const matchesSalesperson = (orderSalesId && (orderSalesId === salespersonId || (salespersonEmail && o.salesExecutive?.email === salespersonEmail))) ||
-          (salespersonName && orderSalesName && (orderSalesName.includes(salespersonName.toLowerCase()) || salespersonName.toLowerCase().includes(orderSalesName)));
-
-        const orderDate = normalizeDate(o.orderDate || o.createdAt || o.date);
-        const inPeriod = Boolean(orderDate && startDate && endDate && orderDate >= startDate && orderDate <= endDate);
-
-        const currentStatus = String(o.orderLifecycleStatus || o.workflowStatus || o.status || '').toUpperCase();
-        const isEligible = ELIGIBLE_ORDER_STATUSES.includes(currentStatus) && currentStatus !== 'CANCELLED' && currentStatus !== 'REJECTED';
-
-        return matchesSalesperson && inPeriod && isEligible;
-      });
-
-      const calculatedAchieved = qualifyingOrders.reduce((sum, o) => {
-        return sum + Number(o.totalAmount || o.grandTotal || o.amount || 0);
-      }, 0);
-
-      const achieved = calculatedAchieved > 0 ? calculatedAchieved : Number(t.achieved || 0);
-      const pct = targetAmount > 0 ? Math.round((achieved / targetAmount) * 100) : Number(t.achievement || 0);
+      const repMatch = salesPersonnel.find(u => String(u.id) === salespersonId);
+      const salespersonName = t.salespersonName || t.salesperson?.name || repMatch?.name || 'Unknown Salesperson';
+      const salespersonEmail = t.salespersonEmail || t.salesperson?.email || repMatch?.email || '';
+      const startDate = normalizeDate(t.startDate || t.start_date || t.periodStart);
+      const endDate = normalizeDate(t.endDate || t.end_date || t.periodEnd);
+      const targetAmount = Number(t.revenueTarget ?? t.targetAmount ?? 0);
+      const achieved = Number(t.achieved ?? 0);
       const remaining = Math.max(0, targetAmount - achieved);
+      const pct = targetAmount > 0 ? Math.round((achieved / targetAmount) * 100) : 0;
+      const pctExact = targetAmount > 0 ? Number(((achieved / targetAmount) * 100).toFixed(1)) : 0;
 
-      // Velocity & Day calculations
-      const now = new Date();
-      const endD = endDate ? new Date(endDate) : new Date();
-      const startD = startDate ? new Date(startDate) : new Date();
-      const totalDays = Math.max(1, Math.round((endD - startD) / 86400000) + 1);
-      const daysRemaining = Math.max(0, Math.round((endD - now) / 86400000));
-      const requiredDaily = daysRemaining > 0 ? Math.round(remaining / daysRemaining) : remaining;
+      // Use authoritative server day calculations when available, else compute cleanly
+      let totalDays = Number(t.totalDays || 0);
+      let daysRemaining = Number(t.daysRemaining ?? -1);
+      if (!totalDays && startDate && endDate) {
+        const sMs = Date.parse(`${startDate}T00:00:00Z`);
+        const eMs = Date.parse(`${endDate}T00:00:00Z`);
+        totalDays = Math.max(1, Math.round((eMs - sMs) / 86400000) + 1);
+      }
+      if (daysRemaining < 0 && endDate) {
+        const todayStr = formatLocalDate(new Date());
+        const eMs = Date.parse(`${endDate}T00:00:00Z`);
+        const tMs = Date.parse(`${todayStr}T00:00:00Z`);
+        daysRemaining = Math.max(0, Math.round((eMs - tMs) / 86400000));
+      }
+      const requiredDaily = Number(
+        t.requiredDaily ?? (daysRemaining > 0 ? Math.round(remaining / daysRemaining) : Math.round(remaining))
+      );
 
       let statusInfo = { label: 'Behind Pace', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)', class: 'tm-badge-behind' };
       if (pct >= 100) {
@@ -363,122 +293,68 @@ export default function SalesTargetManagementView({
         statusInfo = { label: 'Needs Attention', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', class: 'tm-badge-attention' };
       }
 
-      rows.push({
+      const qualifyingOrders = Array.isArray(t.qualifyingOrders) ? t.qualifyingOrders : [];
+      const qualifyingOrdersCount = Number(t.qualifyingOrdersCount ?? qualifyingOrders.length);
+
+      return {
         ...t,
         id: t.id,
         salespersonId,
         salespersonName,
         salespersonEmail,
-        period: t.period || t.targetPeriod || 'Monthly',
+        period: t.targetPeriod || t.period || 'Monthly',
         startDate,
         endDate,
         targetAmount,
         achieved,
         remaining,
         pct,
-        totalDays,
-        daysRemaining,
+        pctExact,
+        totalDays: totalDays || 1,
+        daysRemaining: Math.max(0, daysRemaining),
         requiredDaily,
         status: statusInfo,
         qualifyingOrders,
-        hasExplicitTarget: true,
+        qualifyingOrdersCount,
         remarks: t.remarks || ''
-      });
+      };
     });
+  }, [salesTargets, salesPersonnel]);
 
-    // 2. For every active sales rep who doesn't have an explicit target yet, add their dynamic row!
-    allReps.forEach(rep => {
-      if (processedRepIds.has(String(rep.id))) return;
-      if (rep.email && processedEmails.has(rep.email.toLowerCase())) return;
-
-      const now = new Date();
-      const startDate = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-      const endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
-
-      // Find qualifying orders in current month window
-      const qualifyingOrders = (activeOrdersSource || []).filter(o => {
-        if (!o || typeof o !== 'object') return false;
-
-        const orderSalesId = String(o.salespersonId || o.salesperson_id || o.salesExecutiveId || o.salesExecutive?.id || o.createdById || '');
-        const orderSalesName = String(o.salesperson || o.salesExecutive?.name || o.salesExecutive || o.createdByName || '').toLowerCase();
-        const repName = (rep.name || '').toLowerCase();
-        const matchesSalesperson = (orderSalesId && (orderSalesId === String(rep.id) || (rep.email && o.salesExecutive?.email === rep.email))) ||
-          (repName && orderSalesName && (orderSalesName.includes(repName) || repName.includes(orderSalesName)));
-
-        const orderDate = normalizeDate(o.orderDate || o.createdAt || o.date);
-        const inPeriod = Boolean(orderDate && startDate && endDate && orderDate >= startDate && orderDate <= endDate);
-
-        const currentStatus = String(o.orderLifecycleStatus || o.workflowStatus || o.status || '').toUpperCase();
-        const isEligible = ELIGIBLE_ORDER_STATUSES.includes(currentStatus) && currentStatus !== 'CANCELLED' && currentStatus !== 'REJECTED';
-
-        return matchesSalesperson && inPeriod && isEligible;
-      });
-
-      const achieved = qualifyingOrders.reduce((sum, o) => {
-        return sum + Number(o.totalAmount || o.grandTotal || o.amount || 0);
-      }, 0);
-
-      const targetAmount = 5000000; // default ₹50 Lakhs benchmark
-      const remaining = Math.max(0, targetAmount - achieved);
-      const pct = Math.round((achieved / targetAmount) * 100);
-
-      const s = new Date(startDate);
-      const e = new Date(endDate);
-      const totalDays = Math.max(1, Math.round((e - s) / 86400000) + 1);
-      const daysRemaining = Math.max(0, Math.round((e - now) / 86400000));
-      const requiredDaily = daysRemaining > 0 ? Math.round(remaining / daysRemaining) : 0;
-
-      let statusInfo = { label: 'Benchmark Pace', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.15)', class: 'tm-badge-ontrack' };
-      if (pct >= 100) {
-        statusInfo = { label: 'Achieved', color: '#10b981', bg: 'rgba(16, 185, 129, 0.15)', class: 'tm-badge-achieved' };
-      } else if (pct >= 80) {
-        statusInfo = { label: 'On Track', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.15)', class: 'tm-badge-ontrack' };
-      } else if (pct >= 50) {
-        statusInfo = { label: 'Needs Attention', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.15)', class: 'tm-badge-attention' };
-      } else {
-        statusInfo = { label: 'Behind Pace', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.12)', class: 'tm-badge-behind' };
-      }
-
-      rows.push({
-        id: `dyn-${rep.id}`,
+  // Real Unassigned Sales Personnel (no fake target amounts)
+  const realUnassignedReps = useMemo(() => {
+    if (Array.isArray(unassignedReps) && unassignedReps.length > 0) {
+      return unassignedReps;
+    }
+    const assignedIds = new Set(enrichedTargets.map(t => String(t.salespersonId)));
+    const { startDate, endDate } = getPeriodDateRange('Monthly');
+    return salesPersonnel
+      .filter(rep => !assignedIds.has(String(rep.id)))
+      .map(rep => ({
         salespersonId: rep.id,
         salespersonName: rep.name,
-        salespersonEmail: rep.email,
-        period: 'Monthly',
+        salespersonEmail: rep.email || '',
+        salespersonRole: rep.group === 'SUPER' ? 'Super Sales' : 'Sales',
         startDate,
         endDate,
-        targetAmount,
-        achieved,
-        remaining,
-        pct,
-        totalDays,
-        daysRemaining,
-        requiredDaily,
-        status: statusInfo,
-        qualifyingOrders,
-        hasExplicitTarget: false,
-        remarks: 'Dynamic Monthly Benchmark'
-      });
-    });
-
-    return rows;
-  }, [salesTargets, activeOrdersSource, salesPersonnelData]);
+        achieved: 0,
+        qualifyingOrdersCount: 0,
+        qualifyingOrders: []
+      }));
+  }, [unassignedReps, enrichedTargets, salesPersonnel]);
 
   // Filtered target list
   const filteredTargets = useMemo(() => {
     return enrichedTargets.filter(t => {
       const periodStr = String(t.period || 'Monthly').toLowerCase();
-      // Period filter
       if (periodFilter !== 'ALL' && periodStr !== periodFilter.toLowerCase()) {
         return false;
       }
-      // Status filter
       if (statusFilter === 'ACHIEVED' && t.pct < 100) return false;
       if (statusFilter === 'ON_TRACK' && (t.pct < 80 || t.pct >= 100)) return false;
       if (statusFilter === 'ATTENTION' && (t.pct < 50 || t.pct >= 80)) return false;
       if (statusFilter === 'BEHIND' && t.pct >= 50) return false;
 
-      // Salesperson filter
       if (salespersonFilter === 'CORE') {
         const isCore = salesPersonnelData.core.some(c => String(c.id) === String(t.salespersonId));
         if (!isCore) return false;
@@ -489,66 +365,75 @@ export default function SalesTargetManagementView({
         if (String(t.salespersonId) !== String(salespersonFilter)) return false;
       }
 
-      // Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const matchesName = String(t.salespersonName || '').toLowerCase().includes(q);
+        const matchesEmail = String(t.salespersonEmail || '').toLowerCase().includes(q);
         const matchesRemarks = String(t.remarks || '').toLowerCase().includes(q);
         const matchesPeriod = periodStr.includes(q);
-        if (!matchesName && !matchesRemarks && !matchesPeriod) return false;
+        if (!matchesName && !matchesEmail && !matchesRemarks && !matchesPeriod) return false;
       }
 
       return true;
     });
   }, [enrichedTargets, periodFilter, statusFilter, salespersonFilter, searchQuery, salesPersonnelData]);
 
-  // Aggregate Metrics
-  const totalTarget = useMemo(() => enrichedTargets.reduce((s, t) => s + t.targetAmount, 0), [enrichedTargets]);
-  const totalAchieved = useMemo(() => enrichedTargets.reduce((s, t) => s + t.achieved, 0), [enrichedTargets]);
-  const totalRemaining = Math.max(0, totalTarget - totalAchieved);
-  const overallAchievement = totalTarget > 0 ? Math.round((totalAchieved / totalTarget) * 100) : 0;
-  const countAchieved = enrichedTargets.filter(t => t.pct >= 100).length;
-  const countOnTrack = enrichedTargets.filter(t => t.pct >= 80 && t.pct < 100).length;
-  const countBehind = enrichedTargets.filter(t => t.pct < 80).length;
+  // Filtered unassigned reps
+  const filteredUnassigned = useMemo(() => {
+    return realUnassignedReps.filter(rep => {
+      if (salespersonFilter === 'CORE') {
+        const isCore = salesPersonnelData.core.some(c => String(c.id) === String(rep.salespersonId));
+        if (!isCore) return false;
+      } else if (salespersonFilter === 'SUPER') {
+        const isSuper = salesPersonnelData.superList.some(s => String(s.id) === String(rep.salespersonId));
+        if (!isSuper) return false;
+      } else if (salespersonFilter !== 'ALL') {
+        if (String(rep.salespersonId) !== String(salespersonFilter)) return false;
+      }
 
-  // Open Create Modal
-  const handleOpenCreate = () => {
-    const defaultPerson = salesPersonnelData.core[0] || salesPersonnelData.all[0] || { id: 'sales-1', name: 'Sales One' };
-    const now = new Date();
-    const start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchesName = String(rep.salespersonName || '').toLowerCase().includes(q);
+        const matchesEmail = String(rep.salespersonEmail || '').toLowerCase().includes(q);
+        if (!matchesName && !matchesEmail) return false;
+      }
+
+      return true;
+    });
+  }, [realUnassignedReps, salespersonFilter, searchQuery, salesPersonnelData]);
+
+  // 100% Accurate Aggregate KPI Metrics (reflect active filters across real assigned targets only!)
+  const totalTarget = useMemo(() => filteredTargets.reduce((s, t) => s + t.targetAmount, 0), [filteredTargets]);
+  const totalAchieved = useMemo(() => filteredTargets.reduce((s, t) => s + t.achieved, 0), [filteredTargets]);
+  const totalShortfall = useMemo(() => filteredTargets.reduce((s, t) => s + t.remaining, 0), [filteredTargets]);
+  const overallAchievement = totalTarget > 0 ? Number(((totalAchieved / totalTarget) * 100).toFixed(1)) : 0;
+  const countAchieved = filteredTargets.filter(t => t.pct >= 100).length;
+  const countOnTrack = filteredTargets.filter(t => t.pct >= 80 && t.pct < 100).length;
+  const countBehind = filteredTargets.filter(t => t.pct < 80).length;
+
+  // Open Create Modal (optionally prefilled for a specific unassigned rep)
+  const handleOpenCreate = (prefillRep = null) => {
+    const defaultPerson = prefillRep
+      ? { id: prefillRep.salespersonId, name: prefillRep.salespersonName }
+      : (salesPersonnelData.core[0] || salesPersonnelData.all[0] || { id: '', name: '' });
+    const { startDate, endDate } = getPeriodDateRange('Monthly');
 
     setFormData({
       id: '',
       salespersonId: defaultPerson.id,
       salespersonName: defaultPerson.name,
       period: 'Monthly',
-      startDate: start,
-      endDate: end,
-      targetAmount: 5000000,
+      startDate,
+      endDate,
+      targetAmount: '',
       remarks: ''
     });
     setModalMode('create');
     setShowTargetModal(true);
   };
 
-  // Open Edit / Assign Modal
+  // Open Edit Modal
   const handleOpenEdit = (row) => {
-    if (!row.hasExplicitTarget) {
-      setFormData({
-        id: '',
-        salespersonId: row.salespersonId,
-        salespersonName: row.salespersonName,
-        period: row.period || 'Monthly',
-        startDate: row.startDate,
-        endDate: row.endDate,
-        targetAmount: row.targetAmount || 5000000,
-        remarks: ''
-      });
-      setModalMode('create');
-      setShowTargetModal(true);
-      return;
-    }
     setFormData({
       id: row.id,
       salespersonId: row.salespersonId,
@@ -566,6 +451,20 @@ export default function SalesTargetManagementView({
   // Save Target API
   const handleSaveTarget = async (e) => {
     e.preventDefault();
+    const numericTarget = Number(formData.targetAmount);
+    if (!formData.salespersonId) {
+      showToast('Please select a salesperson.', 'error');
+      return;
+    }
+    if (!numericTarget || numericTarget <= 0) {
+      showToast('Please enter a valid revenue target greater than ₹0.', 'error');
+      return;
+    }
+    if (formData.endDate < formData.startDate) {
+      showToast('End date must be on or after start date.', 'error');
+      return;
+    }
+
     setIsSubmitting(true);
 
     const payload = {
@@ -573,7 +472,7 @@ export default function SalesTargetManagementView({
       targetPeriod: formData.period,
       startDate: formData.startDate,
       endDate: formData.endDate,
-      revenueTarget: Number(formData.targetAmount),
+      revenueTarget: numericTarget,
       remarks: formData.remarks || ''
     };
 
@@ -584,23 +483,20 @@ export default function SalesTargetManagementView({
           : [...salesPersonnelData.core, ...salesPersonnelData.other];
 
         if (targetReps.length === 0) {
-          throw new Error('No sales representatives found in this selection.');
+          throw new Error('No active sales representatives found in this group.');
         }
 
         let successCount = 0;
         let alreadyActiveCount = 0;
-        const createdTargets = [];
 
         for (const rep of targetReps) {
           try {
-            const repPayload = {
+            const res = await apiClient.post('/backend/sales-targets', {
               ...payload,
               salespersonId: rep.id
-            };
-            const res = await apiClient.post('/backend/sales-targets', repPayload);
+            });
             if (res.success && res.data?.data) {
               successCount++;
-              createdTargets.push(res.data.data);
             }
           } catch (repErr) {
             const msg = repErr.response?.data?.message || repErr.message || '';
@@ -608,10 +504,6 @@ export default function SalesTargetManagementView({
               alreadyActiveCount++;
             }
           }
-        }
-
-        if (setSalesTargets && createdTargets.length > 0) {
-          setSalesTargets(prev => [...createdTargets, ...prev]);
         }
 
         if (queryClient) {
@@ -642,38 +534,12 @@ export default function SalesTargetManagementView({
           throw new Error(res.message || 'Failed to create sales target.');
         }
         showToast(res.data?.message || 'Revenue target allocated successfully.', 'success');
-        if (setSalesTargets && res.data?.data) {
-          const repMatch = salesPersonnelData.all.find(u => String(u.id) === String(formData.salespersonId));
-          const newTarget = {
-            ...res.data.data,
-            salespersonName: formData.salespersonName || repMatch?.name || 'Sales Representative',
-            salespersonEmail: repMatch?.email || '',
-            targetAmount: Number(res.data.data.revenueTarget || formData.targetAmount || 0),
-            period: res.data.data.targetPeriod || formData.period || 'Monthly',
-            startDate: normalizeDate(res.data.data.startDate || formData.startDate),
-            endDate: normalizeDate(res.data.data.endDate || formData.endDate),
-            status: 'ACTIVE'
-          };
-          setSalesTargets(prev => [newTarget, ...(prev || []).filter(x => x.id !== newTarget.id)]);
-        }
       } else {
         const res = await apiClient.patch(`/backend/sales-targets/${formData.id}`, payload);
         if (!res.success) {
           throw new Error(res.message || 'Failed to update sales target.');
         }
         showToast(res.data?.message || 'Revenue target updated successfully.', 'success');
-        if (setSalesTargets && res.data?.data) {
-          const updated = {
-            ...res.data.data,
-            salespersonName: formData.salespersonName || 'Sales Representative',
-            targetAmount: Number(res.data.data.revenueTarget || formData.targetAmount || 0),
-            period: res.data.data.targetPeriod || formData.period || 'Monthly',
-            startDate: normalizeDate(res.data.data.startDate || formData.startDate),
-            endDate: normalizeDate(res.data.data.endDate || formData.endDate),
-            status: 'ACTIVE'
-          };
-          setSalesTargets(prev => (prev || []).map(t => t.id === formData.id ? { ...t, ...updated } : t));
-        }
       }
 
       if (queryClient) {
@@ -694,18 +560,13 @@ export default function SalesTargetManagementView({
 
   // Delete Target API
   const handleDeleteTarget = async (row) => {
-    if (!row.hasExplicitTarget) {
-      showToast('This row is a live dynamic benchmark. To assign a custom target quota, click "+"', 'info');
-      return;
-    }
-
     const confirmed = await fireSwal({
       title: 'Remove Target?',
-      text: `Are you sure you want to delete the revenue target for ${row.salespersonName}?`,
+      text: `Are you sure you want to cancel the revenue target for ${row.salespersonName} (${row.startDate} to ${row.endDate})?`,
       icon: 'warning',
       showCancelButton: true,
       confirmButtonColor: '#ef4444',
-      confirmButtonText: 'Yes, Delete Target'
+      confirmButtonText: 'Yes, Remove Target'
     });
 
     if (!confirmed.isConfirmed) return;
@@ -718,44 +579,55 @@ export default function SalesTargetManagementView({
       if (queryClient) {
         queryClient.invalidateQueries({ queryKey: ['sales-target-dashboard'] });
       }
-      showToast('Sales target deleted successfully.', 'success');
+      showToast('Sales target cancelled successfully.', 'success');
       if (onRefresh) onRefresh();
     } catch (err) {
-      showToast('Failed to delete target: ' + err.message, 'error');
+      showToast('Failed to remove target: ' + (err.response?.data?.message || err.message), 'error');
     }
   };
 
   // Export Table to Excel
   const handleExport = () => {
+    if (filteredTargets.length === 0) {
+      showToast('No assigned sales targets to export.', 'info');
+      return;
+    }
     const exportData = filteredTargets.map(t => ({
       Salesperson: t.salespersonName,
+      Email: t.salespersonEmail,
       Period: t.period,
       'Start Date': t.startDate,
       'End Date': t.endDate,
       'Revenue Target (INR)': t.targetAmount,
       'Confirmed Sales (INR)': t.achieved,
       'Remaining Deficit (INR)': t.remaining,
-      'Achievement %': `${t.pct}%`,
+      'Achievement %': `${t.pctExact}%`,
       'Status': t.status.label,
-      'Eligible Orders Count': t.qualifyingOrders?.length || 0,
+      'Eligible Orders Count': t.qualifyingOrdersCount,
       'Remarks': t.remarks || ''
     }));
 
-    exportToExcel(exportData, `Sales_Targets_Export_${new Date().toISOString().split('T')[0]}`);
+    exportToExcel(exportData, `Sales_Targets_Export_${formatLocalDate(new Date())}`);
     showToast('Sales targets exported to Excel.', 'success');
   };
 
   // Live Velocity Calculator in Modal
   const modalLiveVelocity = useMemo(() => {
-    if (!formData.startDate || !formData.endDate || !formData.targetAmount) {
-      return { totalDays: 30, dailyRequired: 0 };
+    const amt = Number(formData.targetAmount) || 0;
+    if (!formData.startDate || !formData.endDate || amt <= 0) {
+      return { totalDays: 0, dailyRequired: 0 };
     }
-    const s = new Date(formData.startDate);
-    const e = new Date(formData.endDate);
-    const totalDays = Math.max(1, Math.round((e - s) / 86400000) + 1);
-    const dailyRequired = Math.round(Number(formData.targetAmount) / totalDays);
+    const sMs = Date.parse(`${formData.startDate}T00:00:00Z`);
+    const eMs = Date.parse(`${formData.endDate}T00:00:00Z`);
+    if (Number.isNaN(sMs) || Number.isNaN(eMs) || eMs < sMs) {
+      return { totalDays: 0, dailyRequired: 0 };
+    }
+    const totalDays = Math.max(1, Math.round((eMs - sMs) / 86400000) + 1);
+    const dailyRequired = Math.round(amt / totalDays);
     return { totalDays, dailyRequired };
   }, [formData.startDate, formData.endDate, formData.targetAmount]);
+
+  const hasActiveFilters = periodFilter !== 'ALL' || statusFilter !== 'ALL' || salespersonFilter !== 'ALL' || Boolean(searchQuery.trim());
 
   return (
     <div className="tm-container">
@@ -763,28 +635,28 @@ export default function SalesTargetManagementView({
       <div className="tm-hero">
         <div className="tm-hero-content">
           <div className="tm-hero-badge">
-            <ShieldCheck size={13} /> Executive Command Suite
+            <ShieldCheck size={13} /> Live Server Telemetry · Zero Mock Data
           </div>
           <h1 className="tm-hero-title">
             <Target size={28} style={{ color: '#38bdf8' }} />
             Sales Revenue Targets & Quota Command
           </h1>
           <p className="tm-hero-subtitle">
-            Dynamic milestone pacing, individual rep quota allocation, verified confirmed order telemetry, and real-time team benchmarking.
+            Real-time confirmed order tracking against database-assigned revenue quotas across active sales personnel.
           </p>
         </div>
 
         <div className="tm-hero-actions">
-          <button className="tm-btn-secondary" onClick={handleExport} title="Export current list to Excel">
+          <button className="tm-btn-secondary" onClick={handleExport} title="Export assigned targets to Excel">
             <FileSpreadsheet size={16} /> Export Quotas
           </button>
-          <button className="tm-btn-primary" onClick={handleOpenCreate}>
+          <button className="tm-btn-primary" onClick={() => handleOpenCreate(null)}>
             <Plus size={16} /> Assign Revenue Target
           </button>
         </div>
       </div>
 
-      {/* ── KPI Deck ── */}
+      {/* ── KPI Deck (100% Real Assigned Quotas) ── */}
       <div className="tm-kpi-grid">
         {/* Total Target */}
         <div className="tm-kpi-card" style={{ '--card-accent': 'var(--tm-primary)' }}>
@@ -798,8 +670,8 @@ export default function SalesTargetManagementView({
             <div className="tm-kpi-value">{formatCurrency(totalTarget)}</div>
           </div>
           <div className="tm-kpi-footer">
-            <span>{enrichedTargets.length} Assigned Quotas</span>
-            <span className="tm-trend-badge tm-trend-neutral">Target Pool</span>
+            <span>{filteredTargets.length} Assigned {filteredTargets.length === 1 ? 'Quota' : 'Quotas'}</span>
+            <span className="tm-trend-badge tm-trend-neutral">{hasActiveFilters ? 'Filtered' : 'Active Pool'}</span>
           </div>
         </div>
 
@@ -815,9 +687,9 @@ export default function SalesTargetManagementView({
             <div className="tm-kpi-value" style={{ color: '#10b981' }}>{formatCurrency(totalAchieved)}</div>
           </div>
           <div className="tm-kpi-footer">
-            <span>{overallAchievement}% Overall Conversion</span>
+            <span>{overallAchievement}% Overall Attainment</span>
             <span className="tm-trend-badge tm-trend-positive">
-              <ArrowUpRight size={12} /> {overallAchievement >= 80 ? 'On Track' : 'In Progress'}
+              <ArrowUpRight size={12} /> {overallAchievement >= 100 ? 'Achieved' : overallAchievement >= 80 ? 'On Track' : 'Live'}
             </span>
           </div>
         </div>
@@ -831,12 +703,12 @@ export default function SalesTargetManagementView({
             </div>
           </div>
           <div>
-            <div className="tm-kpi-value" style={{ color: totalRemaining > 0 ? '#f43f5e' : '#10b981' }}>
-              {formatCurrency(totalRemaining)}
+            <div className="tm-kpi-value" style={{ color: totalShortfall > 0 ? '#f43f5e' : '#10b981' }}>
+              {formatCurrency(totalShortfall)}
             </div>
           </div>
           <div className="tm-kpi-footer">
-            <span>Awaiting Order Closure</span>
+            <span>Awaiting Confirmed Orders</span>
             <span className="tm-trend-badge tm-trend-negative">Gap To Goal</span>
           </div>
         </div>
@@ -851,12 +723,14 @@ export default function SalesTargetManagementView({
           </div>
           <div>
             <div className="tm-kpi-value" style={{ color: '#6366f1' }}>
-              {countAchieved + countOnTrack} / {enrichedTargets.length || 0}
+              {countAchieved + countOnTrack} / {filteredTargets.length}
             </div>
           </div>
           <div className="tm-kpi-footer">
             <span>{countAchieved} Hit · {countOnTrack} Track · {countBehind} Lag</span>
-            <span className="tm-trend-badge tm-trend-neutral">Reps Benchmarked</span>
+            <span className="tm-trend-badge tm-trend-neutral">
+              {realUnassignedReps.length > 0 ? `${realUnassignedReps.length} Unassigned` : 'All Assigned'}
+            </span>
           </div>
         </div>
       </div>
@@ -864,44 +738,65 @@ export default function SalesTargetManagementView({
       {/* ── Filter & Search Toolbar ── */}
       <div className="tm-filter-bar">
         <div className="tm-filter-pills">
-          <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', marginRight: '6px' }}>PERIOD:</span>
-          {['ALL', 'Monthly', 'Quarterly', 'Yearly'].map(p => (
-            <button
-              key={p}
-              className={`tm-filter-pill ${periodFilter === p ? 'active' : ''}`}
-              onClick={() => setPeriodFilter(p)}
-            >
-              {p}
-            </button>
-          ))}
+          <button
+            className={`tm-filter-pill ${activeTab === 'ASSIGNED' ? 'active' : ''}`}
+            onClick={() => setActiveTab('ASSIGNED')}
+          >
+            Assigned Quotas ({enrichedTargets.length})
+          </button>
+          <button
+            className={`tm-filter-pill ${activeTab === 'UNASSIGNED' ? 'active' : ''}`}
+            onClick={() => setActiveTab('UNASSIGNED')}
+          >
+            Unassigned Reps ({realUnassignedReps.length})
+          </button>
 
-          <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', margin: '0 6px 0 12px' }}>STATUS:</span>
-          {[
-            { id: 'ALL', label: 'All' },
-            { id: 'ACHIEVED', label: 'Achieved (≥100%)' },
-            { id: 'ON_TRACK', label: 'On Track (≥80%)' },
-            { id: 'ATTENTION', label: 'Needs Attention' },
-            { id: 'BEHIND', label: 'Behind (<50%)' }
-          ].map(s => (
-            <button
-              key={s.id}
-              className={`tm-filter-pill ${statusFilter === s.id ? 'active' : ''}`}
-              onClick={() => setStatusFilter(s.id)}
-            >
-              {s.label}
-            </button>
-          ))}
+          {activeTab === 'ASSIGNED' && (
+            <>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', margin: '0 4px 0 10px' }}>PERIOD:</span>
+              {['ALL', 'Monthly', 'Quarterly', 'Yearly'].map(p => (
+                <button
+                  key={p}
+                  className={`tm-filter-pill ${periodFilter === p ? 'active' : ''}`}
+                  onClick={() => setPeriodFilter(p)}
+                >
+                  {p}
+                </button>
+              ))}
 
-          <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', margin: '0 6px 0 12px' }}>SALESPERSON:</span>
+              <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', margin: '0 4px 0 10px' }}>STATUS:</span>
+              {[
+                { id: 'ALL', label: 'All' },
+                { id: 'ACHIEVED', label: 'Achieved (≥100%)' },
+                { id: 'ON_TRACK', label: 'On Track (≥80%)' },
+                { id: 'ATTENTION', label: 'Needs Attention' },
+                { id: 'BEHIND', label: 'Behind (<50%)' }
+              ].map(s => (
+                <button
+                  key={s.id}
+                  className={`tm-filter-pill ${statusFilter === s.id ? 'active' : ''}`}
+                  onClick={() => setStatusFilter(s.id)}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </>
+          )}
+
+          <span style={{ fontSize: '12px', fontWeight: '700', color: '#64748b', margin: '0 4px 0 10px' }}>SALESPERSON:</span>
           <select
             className="tm-form-select"
             style={{ width: 'auto', minWidth: '190px', padding: '5px 12px', borderRadius: '9999px', fontSize: '12px', fontWeight: '600' }}
             value={salespersonFilter}
             onChange={(e) => setSalespersonFilter(e.target.value)}
           >
-            <option value="ALL">All Sales Users</option>
-            <option value="CORE">👤 Core Sales (Sales 1 - 14)</option>
-            <option value="SUPER">⚡ Super Sales Only</option>
+            <option value="ALL">All Sales Users ({salesPersonnel.length})</option>
+            {salesPersonnelData.core.length > 0 && (
+              <option value="CORE">Core Sales ({salesPersonnelData.core.length})</option>
+            )}
+            {salesPersonnelData.superList.length > 0 && (
+              <option value="SUPER">Super Sales ({salesPersonnelData.superList.length})</option>
+            )}
             {salesPersonnelData.core.length > 0 && (
               <optgroup label="Core Sales Reps">
                 {salesPersonnelData.core.map(p => (
@@ -938,178 +833,358 @@ export default function SalesTargetManagementView({
             />
           </div>
           {onRefresh && (
-            <button className="tm-action-btn" onClick={onRefresh} title="Refresh telemetry">
-              <RefreshCw size={15} color="#64748b" />
+            <button
+              className="tm-action-btn"
+              onClick={onRefresh}
+              title="Refresh live telemetry"
+              disabled={isLoading}
+            >
+              <RefreshCw size={15} color="#64748b" className={isLoading ? 'animate-spin' : ''} />
             </button>
           )}
         </div>
       </div>
 
-      {/* ── Targets Table & Mobile Cards ── */}
-      <div className="tm-card">
-        <div className="tm-card-header">
-          <div>
-            <h3 className="tm-card-title">
-              Active Sales Quotas & Velocity Registry
-            </h3>
-            <div className="tm-card-subtitle">Showing {filteredTargets.length} of {enrichedTargets.length} allocated targets</div>
+      {/* ── Assigned Quotas Registry ── */}
+      {activeTab === 'ASSIGNED' ? (
+        <div className="tm-card">
+          <div className="tm-card-header">
+            <div>
+              <h3 className="tm-card-title">Active Sales Quotas &amp; Velocity Registry</h3>
+              <div className="tm-card-subtitle">
+                {isLoading
+                  ? 'Syncing live targets and confirmed orders from server...'
+                  : `Showing ${filteredTargets.length} of ${enrichedTargets.length} database-assigned targets`}
+              </div>
+            </div>
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="tm-desktop-only">
+            <div className="tm-table-wrap">
+              <table className="tm-table">
+                <thead>
+                  <tr>
+                    <th>Salesperson</th>
+                    <th>Target Period</th>
+                    <th>Target Amount</th>
+                    <th>Confirmed Revenue</th>
+                    <th>Remaining Deficit</th>
+                    <th style={{ width: '180px' }}>Achievement Rate</th>
+                    <th>Status</th>
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {isLoading && filteredTargets.length === 0 ? (
+                    <tr>
+                      <td colSpan="8" style={{ textAlign: 'center', padding: '36px', color: '#64748b' }}>
+                        Loading live sales targets...
+                      </td>
+                    </tr>
+                  ) : filteredTargets.length === 0 ? (
+                    <tr>
+                      <td colSpan="8" style={{ textAlign: 'center', padding: '40px', color: '#64748b' }}>
+                        {enrichedTargets.length === 0
+                          ? 'No sales targets have been assigned yet. Click "Assign Revenue Target" to set quotas for your sales team.'
+                          : 'No sales targets match your active filter criteria.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredTargets.map((row) => (
+                      <tr key={row.id}>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                            <div className="tm-leader-avatar" style={{ width: '32px', height: '32px', fontSize: '12px' }}>
+                              {(row.salespersonName || 'S').charAt(0).toUpperCase()}
+                            </div>
+                            <div>
+                              <strong style={{ color: '#0f172a' }}>{row.salespersonName}</strong>
+                              <div style={{ fontSize: '11px', color: '#64748b' }}>
+                                {row.startDate} → {row.endDate}
+                              </div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <span className="tm-filter-pill" style={{ padding: '3px 10px', fontSize: '11px', background: '#f8fafc' }}>
+                            {row.period}
+                          </span>
+                        </td>
+                        <td>
+                          <strong style={{ color: '#0f172a' }}>{formatCurrency(row.targetAmount)}</strong>
+                        </td>
+                        <td>
+                          <strong style={{ color: '#10b981' }}>{formatCurrency(row.achieved)}</strong>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>
+                            {row.qualifyingOrdersCount} Confirmed {row.qualifyingOrdersCount === 1 ? 'Order' : 'Orders'}
+                          </div>
+                        </td>
+                        <td>
+                          <span style={{ color: row.remaining > 0 ? '#ef4444' : '#10b981', fontWeight: '600' }}>
+                            {row.remaining > 0 ? formatCurrency(row.remaining) : 'Fulfilled'}
+                          </span>
+                          {row.remaining > 0 && row.daysRemaining > 0 && (
+                            <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>
+                              Req: {formatCurrency(row.requiredDaily)}/day ({row.daysRemaining}d left)
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <div className="tm-progress-bar-wrap">
+                              <div
+                                className="tm-progress-bar-fill"
+                                style={{
+                                  width: `${Math.min(100, row.pct)}%`,
+                                  background: row.pct >= 100
+                                    ? 'linear-gradient(90deg, #10b981, #059669)'
+                                    : row.pct >= 80
+                                      ? 'linear-gradient(90deg, #3b82f6, #2563eb)'
+                                      : row.pct >= 50
+                                        ? 'linear-gradient(90deg, #f59e0b, #d97706)'
+                                        : 'linear-gradient(90deg, #ef4444, #dc2626)'
+                                }}
+                              />
+                            </div>
+                            <span style={{ fontSize: '12px', fontWeight: '800', minWidth: '42px' }}>{row.pctExact}%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span className={`tm-badge ${row.status?.class || 'tm-badge-behind'}`}>
+                            {row.status?.label}
+                          </span>
+                        </td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div style={{ display: 'inline-flex', gap: '6px' }}>
+                            <button
+                              className="tm-action-btn tm-action-orders"
+                              onClick={() => {
+                                setSelectedTarget(row);
+                                setShowOrdersModal(true);
+                              }}
+                              title="View Contributing Confirmed Orders"
+                            >
+                              <Eye size={14} />
+                            </button>
+                            <button
+                              className="tm-action-btn tm-action-velocity"
+                              onClick={() => {
+                                setSelectedTarget(row);
+                                setShowVelocityModal(true);
+                              }}
+                              title="Pacing & Run-rate Telemetry"
+                            >
+                              <TrendingUp size={14} />
+                            </button>
+                            <button
+                              className="tm-action-btn tm-action-edit"
+                              onClick={() => handleOpenEdit(row)}
+                              title="Edit Target Allocation"
+                            >
+                              <Edit2 size={14} />
+                            </button>
+                            <button
+                              className="tm-action-btn tm-action-delete"
+                              onClick={() => handleDeleteTarget(row)}
+                              title="Cancel Target"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Mobile Cards View */}
+          <div className="tm-mobile-only" style={{ padding: '16px' }}>
+            {filteredTargets.length === 0 ? (
+              <div style={{ textAlign: 'center', padding: '24px', color: '#64748b' }}>
+                {enrichedTargets.length === 0
+                  ? 'No sales targets assigned yet.'
+                  : 'No targets match your active filters.'}
+              </div>
+            ) : (
+              filteredTargets.map(row => (
+                <div
+                  key={row.id}
+                  style={{
+                    background: '#ffffff',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '12px',
+                    padding: '16px',
+                    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px'
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+                    <div>
+                      <strong style={{ fontSize: '15px', color: '#0f172a' }}>{row.salespersonName}</strong>
+                      <div style={{ fontSize: '12px', color: '#64748b' }}>{row.period} · {row.startDate} to {row.endDate}</div>
+                    </div>
+                    <span className={`tm-badge ${row.status?.class || 'tm-badge-behind'}`}>
+                      {row.status?.label}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', background: '#f8fafc', padding: '10px', borderRadius: '8px' }}>
+                    <div>
+                      <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 'bold' }}>TARGET</div>
+                      <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#0f172a' }}>{formatCurrency(row.targetAmount)}</div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 'bold' }}>ACHIEVED</div>
+                      <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#10b981' }}>{formatCurrency(row.achieved)}</div>
+                    </div>
+                  </div>
+
+                  <div className="tm-progress-bar-wrap">
+                    <div
+                      className="tm-progress-bar-fill"
+                      style={{
+                        width: `${Math.min(100, row.pct)}%`,
+                        background: row.pct >= 100 ? '#10b981' : row.pct >= 80 ? '#3b82f6' : row.pct >= 50 ? '#f59e0b' : '#ef4444'
+                      }}
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 'bold' }}>
+                      {row.pctExact}% · {row.qualifyingOrdersCount} Orders
+                    </span>
+                    <div style={{ display: 'flex', gap: '6px' }}>
+                      <button
+                        className="tm-action-btn tm-action-orders"
+                        onClick={() => { setSelectedTarget(row); setShowOrdersModal(true); }}
+                        title="View Confirmed Orders"
+                      >
+                        <Eye size={14} />
+                      </button>
+                      <button
+                        className="tm-action-btn tm-action-edit"
+                        onClick={() => handleOpenEdit(row)}
+                        title="Edit Target"
+                      >
+                        <Edit2 size={14} />
+                      </button>
+                      <button
+                        className="tm-action-btn tm-action-delete"
+                        onClick={() => handleDeleteTarget(row)}
+                        title="Cancel Target"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
+      ) : (
+        /* ── Unassigned Sales Personnel (Real Users + Real Current-Month Confirmed Orders, ZERO Fake Target!) ── */
+        <div className="tm-card">
+          <div className="tm-card-header">
+            <div>
+              <h3 className="tm-card-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <UserX size={18} style={{ color: '#64748b' }} />
+                Active Sales Personnel Without Assigned Quota
+              </h3>
+              <div className="tm-card-subtitle">
+                Showing {filteredUnassigned.length} active sales reps with no active target — real current-month confirmed sales shown
+              </div>
+            </div>
+          </div>
 
-        {/* Desktop Table View */}
-        <div className="tm-desktop-only">
           <div className="tm-table-wrap">
             <table className="tm-table">
               <thead>
                 <tr>
                   <th>Salesperson</th>
-                  <th>Target Period</th>
-                  <th>Target Amount</th>
-                  <th>Confirmed Revenue</th>
-                  <th>Remaining Deficit</th>
-                  <th style={{ width: '180px' }}>Achievement Rate</th>
-                  <th>Status</th>
-                  <th style={{ textAlign: 'right' }}>Actions</th>
+                  <th>Role</th>
+                  <th>Assigned Quota</th>
+                  <th>This Month Confirmed Revenue</th>
+                  <th style={{ textAlign: 'right' }}>Action</th>
                 </tr>
               </thead>
               <tbody>
-                {filteredTargets.length === 0 ? (
+                {filteredUnassigned.length === 0 ? (
                   <tr>
-                    <td colSpan="8" style={{ textAlign: 'center', padding: '36px', color: '#94a3b8' }}>
-                      No sales targets found matching your active filter criteria.
+                    <td colSpan="5" style={{ textAlign: 'center', padding: '36px', color: '#64748b' }}>
+                      All active sales representatives currently have assigned targets.
                     </td>
                   </tr>
                 ) : (
-                  filteredTargets.map((row) => (
-                    <tr key={row.id}>
+                  filteredUnassigned.map(rep => (
+                    <tr key={rep.salespersonId}>
                       <td>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                           <div className="tm-leader-avatar" style={{ width: '32px', height: '32px', fontSize: '12px' }}>
-                            {(row.salespersonName || 'Sales Rep').charAt(0).toUpperCase()}
+                            {(rep.salespersonName || 'S').charAt(0).toUpperCase()}
                           </div>
                           <div>
-                            <strong style={{ color: '#0f172a' }}>{row.salespersonName || 'Sales Rep'}</strong>
-                            <div style={{ fontSize: '11px', color: '#64748b' }}>
-                              {row.startDate} → {row.endDate}
-                            </div>
+                            <strong style={{ color: '#0f172a' }}>{rep.salespersonName}</strong>
+                            {rep.salespersonEmail && (
+                              <div style={{ fontSize: '11px', color: '#64748b' }}>{rep.salespersonEmail}</div>
+                            )}
                           </div>
                         </div>
                       </td>
                       <td>
                         <span className="tm-filter-pill" style={{ padding: '3px 10px', fontSize: '11px', background: '#f8fafc' }}>
-                          {row.period || 'Monthly'}
+                          {rep.salespersonRole || 'Sales'}
                         </span>
                       </td>
                       <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                          <strong style={{ color: '#0f172a' }}>{formatCurrency(row.targetAmount)}</strong>
-                          {!row.hasExplicitTarget && (
-                            <span style={{
-                              fontSize: '10px',
-                              padding: '1.5px 6px',
-                              borderRadius: '9999px',
-                              background: '#eff6ff',
-                              color: '#2563eb',
-                              fontWeight: '700',
-                              border: '1px solid #bfdbfe',
-                              textTransform: 'uppercase',
-                              letterSpacing: '0.04em'
-                            }}>
-                              Benchmark
-                            </span>
-                          )}
-                        </div>
+                        <span style={{
+                          fontSize: '11px',
+                          padding: '3px 9px',
+                          borderRadius: '9999px',
+                          background: '#f1f5f9',
+                          color: '#475569',
+                          fontWeight: '700'
+                        }}>
+                          Not Assigned
+                        </span>
                       </td>
                       <td>
-                        <strong style={{ color: '#10b981' }}>{formatCurrency(row.achieved)}</strong>
+                        <strong style={{ color: '#10b981' }}>{formatCurrency(rep.achieved)}</strong>
                         <div style={{ fontSize: '11px', color: '#64748b' }}>
-                          {row.qualifyingOrders?.length || 0} Eligible Orders
+                          {rep.qualifyingOrdersCount || 0} Confirmed Orders ({rep.startDate} → {rep.endDate})
                         </div>
-                      </td>
-                      <td>
-                        <span style={{ color: row.remaining > 0 ? '#ef4444' : '#10b981', fontWeight: '600' }}>
-                          {row.remaining > 0 ? formatCurrency(row.remaining) : 'Fulfilled ✅'}
-                        </span>
-                        {row.remaining > 0 && row.daysRemaining > 0 && (
-                          <div style={{ fontSize: '10.5px', color: '#94a3b8' }}>
-                            Req: {formatCurrency(row.requiredDaily)}/day
-                          </div>
-                        )}
-                      </td>
-                      <td>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          <div className="tm-progress-bar-wrap">
-                            <div
-                              className="tm-progress-bar-fill"
-                              style={{
-                                width: `${Math.min(100, row.pct)}%`,
-                                background: row.pct >= 100
-                                  ? 'linear-gradient(90deg, #10b981, #059669)'
-                                  : row.pct >= 80
-                                    ? 'linear-gradient(90deg, #3b82f6, #2563eb)'
-                                    : row.pct >= 50
-                                      ? 'linear-gradient(90deg, #f59e0b, #d97706)'
-                                      : 'linear-gradient(90deg, #ef4444, #dc2626)'
-                              }}
-                            />
-                          </div>
-                          <span style={{ fontSize: '12px', fontWeight: '800', minWidth: '35px' }}>{row.pct}%</span>
-                        </div>
-                      </td>
-                      <td>
-                        <span className={`tm-badge ${row.status?.class || 'tm-badge-behind'}`}>
-                          {row.status?.label || (typeof row.status === 'string' ? row.status : 'Active')}
-                        </span>
                       </td>
                       <td style={{ textAlign: 'right' }}>
                         <div style={{ display: 'inline-flex', gap: '6px' }}>
-                          <button
-                            className="tm-action-btn tm-action-orders"
-                            onClick={() => {
-                              setSelectedTarget(row);
-                              setShowOrdersModal(true);
-                            }}
-                            title="View Contributing Confirmed Orders"
-                          >
-                            <Eye size={14} />
-                          </button>
-                          <button
-                            className="tm-action-btn tm-action-velocity"
-                            onClick={() => {
-                              setSelectedTarget(row);
-                              setShowVelocityModal(true);
-                            }}
-                            title="Pacing & Run-rate Telemetry"
-                          >
-                            <TrendingUp size={14} />
-                          </button>
-                          {row.hasExplicitTarget ? (
-                            <>
-                              <button
-                                className="tm-action-btn tm-action-edit"
-                                onClick={() => handleOpenEdit(row)}
-                                title="Edit Target Allocation"
-                              >
-                                <Edit2 size={14} />
-                              </button>
-                              <button
-                                className="tm-action-btn tm-action-delete"
-                                onClick={() => handleDeleteTarget(row)}
-                                title="Delete Target"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </>
-                          ) : (
+                          {(rep.qualifyingOrdersCount || 0) > 0 && (
                             <button
-                              className="tm-action-btn tm-action-edit"
-                              style={{ background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb', borderColor: 'rgba(37, 99, 235, 0.3)' }}
-                              onClick={() => handleOpenEdit(row)}
-                              title="Assign Custom Target Quota"
+                              className="tm-action-btn tm-action-orders"
+                              onClick={() => {
+                                setSelectedTarget({
+                                  ...rep,
+                                  targetAmount: 0,
+                                  qualifyingOrders: rep.qualifyingOrders || []
+                                });
+                                setShowOrdersModal(true);
+                              }}
+                              title="View Current Month Confirmed Orders"
                             >
-                              <Plus size={14} />
+                              <Eye size={14} />
                             </button>
                           )}
+                          <button
+                            className="tm-btn-primary"
+                            style={{ padding: '6px 12px', fontSize: '12px' }}
+                            onClick={() => handleOpenCreate(rep)}
+                          >
+                            <Plus size={14} /> Assign Quota
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -1119,105 +1194,7 @@ export default function SalesTargetManagementView({
             </table>
           </div>
         </div>
-
-        {/* Mobile Cards View */}
-        <div className="tm-mobile-only" style={{ padding: '16px' }}>
-          {filteredTargets.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '24px', color: '#94a3b8' }}>
-              No targets configured.
-            </div>
-          ) : (
-            filteredTargets.map(row => (
-              <div
-                key={row.id}
-                style={{
-                  background: '#ffffff',
-                  border: '1px solid #e2e8f0',
-                  borderRadius: '12px',
-                  padding: '16px',
-                  boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '12px'
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                  <div>
-                    <strong style={{ fontSize: '15px', color: '#0f172a' }}>{row.salespersonName || 'Sales Rep'}</strong>
-                    <div style={{ fontSize: '12px', color: '#64748b' }}>{row.period || 'Monthly'} · {row.startDate} to {row.endDate}</div>
-                  </div>
-                  <span className={`tm-badge ${row.status?.class || 'tm-badge-behind'}`}>
-                    {row.status?.label || (typeof row.status === 'string' ? row.status : 'Active')}
-                  </span>
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', background: '#f8fafc', padding: '10px', borderRadius: '8px' }}>
-                  <div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 'bold' }}>
-                      TARGET {!row.hasExplicitTarget && <span style={{ color: '#2563eb' }}>(BENCHMARK)</span>}
-                    </div>
-                    <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#0f172a' }}>{formatCurrency(row.targetAmount)}</div>
-                  </div>
-                  <div>
-                    <div style={{ fontSize: '10.5px', color: '#64748b', fontWeight: 'bold' }}>ACHIEVED</div>
-                    <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#10b981' }}>{formatCurrency(row.achieved)}</div>
-                  </div>
-                </div>
-
-                <div className="tm-progress-bar-wrap">
-                  <div
-                    className="tm-progress-bar-fill"
-                    style={{
-                      width: `${Math.min(100, row.pct)}%`,
-                      background: row.pct >= 80 ? '#10b981' : '#3b82f6'
-                    }}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '12px', fontWeight: 'bold' }}>{row.pct}% Completed</span>
-                  <div style={{ display: 'flex', gap: '6px' }}>
-                    <button
-                      className="tm-action-btn tm-action-orders"
-                      onClick={() => { setSelectedTarget(row); setShowOrdersModal(true); }}
-                      title="View Confirmed Orders"
-                    >
-                      <Eye size={14} />
-                    </button>
-                    {row.hasExplicitTarget ? (
-                      <>
-                        <button
-                          className="tm-action-btn tm-action-edit"
-                          onClick={() => handleOpenEdit(row)}
-                          title="Edit Target"
-                        >
-                          <Edit2 size={14} />
-                        </button>
-                        <button
-                          className="tm-action-btn tm-action-delete"
-                          onClick={() => handleDeleteTarget(row)}
-                          title="Delete Target"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </>
-                    ) : (
-                      <button
-                        className="tm-action-btn tm-action-edit"
-                        style={{ background: 'rgba(37, 99, 235, 0.12)', color: '#2563eb', borderColor: 'rgba(37, 99, 235, 0.3)' }}
-                        onClick={() => handleOpenEdit(row)}
-                        title="Assign Custom Quota"
-                      >
-                        <Plus size={14} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
+      )}
 
       {/* ── Assign / Edit Target Modal (with Live Pacing Calculator) ── */}
       {showTargetModal && (
@@ -1233,7 +1210,7 @@ export default function SalesTargetManagementView({
                     {modalMode === 'create' ? 'Assign Sales Revenue Quota' : 'Modify Revenue Quota'}
                   </h3>
                   <p className="tm-modal-subtitle">
-                    Configure milestone quota and calculate required run-rate
+                    Configure milestone quota and calculate required daily run-rate
                   </p>
                 </div>
               </div>
@@ -1250,6 +1227,7 @@ export default function SalesTargetManagementView({
                   <select
                     className="tm-form-select"
                     required
+                    disabled={modalMode === 'edit'}
                     value={formData.salespersonId}
                     onChange={(e) => {
                       const val = e.target.value;
@@ -1257,13 +1235,13 @@ export default function SalesTargetManagementView({
                         setFormData({
                           ...formData,
                           salespersonId: 'ALL_SALES',
-                          salespersonName: 'All Sales Personnel (Team-Wide Quota)'
+                          salespersonName: 'All Core Sales Personnel'
                         });
                       } else if (val === 'ALL_SUPERSALES') {
                         setFormData({
                           ...formData,
                           salespersonId: 'ALL_SUPERSALES',
-                          salespersonName: 'All Super Sales Team (SuperSales 1 & 2)'
+                          salespersonName: 'All Super Sales Team'
                         });
                       } else {
                         const sel = salesPersonnel.find(p => String(p.id) === String(val));
@@ -1275,17 +1253,25 @@ export default function SalesTargetManagementView({
                       }
                     }}
                   >
-                    <optgroup label="⭐ Team-Wide Quota Presets">
-                      <option value="ALL_SALES">
-                        ⭐ All Sales Personnel ({salesPersonnelData.core.length + salesPersonnelData.other.length} Reps)
-                      </option>
-                      <option value="ALL_SUPERSALES">
-                        ⚡ All Super Sales ({salesPersonnelData.superList.length} Reps)
-                      </option>
-                    </optgroup>
+                    <option value="">-- Select Sales Representative --</option>
+
+                    {modalMode === 'create' && (salesPersonnelData.core.length + salesPersonnelData.other.length > 0 || salesPersonnelData.superList.length > 0) && (
+                      <optgroup label="Team-Wide Quota Presets">
+                        {salesPersonnelData.core.length + salesPersonnelData.other.length > 0 && (
+                          <option value="ALL_SALES">
+                            All Sales Personnel ({salesPersonnelData.core.length + salesPersonnelData.other.length} Reps)
+                          </option>
+                        )}
+                        {salesPersonnelData.superList.length > 0 && (
+                          <option value="ALL_SUPERSALES">
+                            All Super Sales ({salesPersonnelData.superList.length} Reps)
+                          </option>
+                        )}
+                      </optgroup>
+                    )}
 
                     {salesPersonnelData.core.length > 0 && (
-                      <optgroup label="👤 Core Sales Representatives (Sales 1 - 14)">
+                      <optgroup label="Core Sales Representatives">
                         {salesPersonnelData.core.map(p => (
                           <option key={p.id} value={p.id}>
                             {p.displayLabel}
@@ -1295,7 +1281,7 @@ export default function SalesTargetManagementView({
                     )}
 
                     {salesPersonnelData.superList.length > 0 && (
-                      <optgroup label="🚀 Super Sales Executive Team">
+                      <optgroup label="Super Sales Executive Team">
                         {salesPersonnelData.superList.map(p => (
                           <option key={p.id} value={p.id}>
                             {p.displayLabel}
@@ -1305,7 +1291,7 @@ export default function SalesTargetManagementView({
                     )}
 
                     {salesPersonnelData.other.length > 0 && (
-                      <optgroup label="💼 Other Sales Personnel">
+                      <optgroup label="Other Sales Personnel">
                         {salesPersonnelData.other.map(p => (
                           <option key={p.id} value={p.id}>
                             {p.displayLabel}
@@ -1316,7 +1302,7 @@ export default function SalesTargetManagementView({
                   </select>
                 </div>
 
-                {/* Period Preset & Date Pickers */}
+                {/* Period Preset & Target Amount */}
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px' }}>
                   <div className="tm-form-group">
                     <label className="tm-form-label">
@@ -1327,21 +1313,8 @@ export default function SalesTargetManagementView({
                       value={formData.period}
                       onChange={(e) => {
                         const period = e.target.value;
-                        const now = new Date();
-                        let start = '';
-                        let end = '';
-                        if (period === 'Monthly') {
-                          start = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split('T')[0];
-                          end = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split('T')[0];
-                        } else if (period === 'Quarterly') {
-                          const q = Math.floor(now.getMonth() / 3);
-                          start = new Date(now.getFullYear(), q * 3, 1).toISOString().split('T')[0];
-                          end = new Date(now.getFullYear(), q * 3 + 3, 0).toISOString().split('T')[0];
-                        } else if (period === 'Yearly') {
-                          start = new Date(now.getFullYear(), 3, 1).toISOString().split('T')[0];
-                          end = new Date(now.getFullYear() + 1, 2, 31).toISOString().split('T')[0];
-                        }
-                        setFormData({ ...formData, period, startDate: start, endDate: end });
+                        const { startDate, endDate } = getPeriodDateRange(period);
+                        setFormData({ ...formData, period, startDate, endDate });
                       }}
                     >
                       <option value="Monthly">Monthly</option>
@@ -1358,10 +1331,11 @@ export default function SalesTargetManagementView({
                       className="tm-form-input"
                       type="number"
                       required
-                      min="1000"
-                      step="1000"
+                      min="1"
+                      step="1"
+                      placeholder="Enter target in ₹ (e.g. 2500000)"
                       value={formData.targetAmount}
-                      onChange={(e) => setFormData({ ...formData, targetAmount: Number(e.target.value) })}
+                      onChange={(e) => setFormData({ ...formData, targetAmount: e.target.value })}
                     />
                   </div>
                 </div>
@@ -1405,8 +1379,8 @@ export default function SalesTargetManagementView({
                       {formData.salespersonId === 'ALL_SALES'
                         ? `Allocating across ${salesPersonnelData.core.length + salesPersonnelData.other.length} Reps`
                         : formData.salespersonId === 'ALL_SUPERSALES'
-                        ? `Allocating across ${salesPersonnelData.superList.length} Super Sales`
-                        : 'Auto-calculated'}
+                          ? `Allocating across ${salesPersonnelData.superList.length} Super Sales`
+                          : 'Auto-calculated'}
                     </span>
                   </div>
                   <div className="tm-velocity-grid">
@@ -1421,13 +1395,15 @@ export default function SalesTargetManagementView({
                           ? 'Target / Rep'
                           : 'Target Revenue'}
                       </span>
-                      <span className="tm-velocity-pill-value highlight-primary">{formatCurrency(formData.targetAmount)}</span>
+                      <span className="tm-velocity-pill-value highlight-primary">
+                        {formatCurrency(Number(formData.targetAmount) || 0)}
+                      </span>
                       <span className="tm-velocity-pill-sub">
                         {formData.salespersonId === 'ALL_SALES'
-                          ? `Pool: ${formatCurrency(formData.targetAmount * (salesPersonnelData.core.length + salesPersonnelData.other.length))}`
+                          ? `Pool: ${formatCurrency((Number(formData.targetAmount) || 0) * (salesPersonnelData.core.length + salesPersonnelData.other.length))}`
                           : formData.salespersonId === 'ALL_SUPERSALES'
-                          ? `Pool: ${formatCurrency(formData.targetAmount * salesPersonnelData.superList.length)}`
-                          : 'Total quota'}
+                            ? `Pool: ${formatCurrency((Number(formData.targetAmount) || 0) * salesPersonnelData.superList.length)}`
+                            : 'Total quota'}
                       </span>
                     </div>
                     <div className="tm-velocity-pill">
@@ -1450,7 +1426,7 @@ export default function SalesTargetManagementView({
                   <textarea
                     className="tm-form-textarea"
                     rows={2}
-                    placeholder="e.g. Focus on moulded products and top distributor renewals..."
+                    placeholder="Optional notes or focus areas for this quota..."
                     value={formData.remarks}
                     onChange={(e) => setFormData({ ...formData, remarks: e.target.value })}
                   />
@@ -1488,7 +1464,7 @@ export default function SalesTargetManagementView({
                     Confirmed Orders — {selectedTarget.salespersonName}
                   </h3>
                   <p className="tm-modal-subtitle">
-                    Target Period: {selectedTarget.startDate} to {selectedTarget.endDate} · {formatCurrency(selectedTarget.achieved)} Confirmed
+                    Period: {selectedTarget.startDate} to {selectedTarget.endDate} · {formatCurrency(selectedTarget.achieved)} Confirmed ({(selectedTarget.qualifyingOrders || []).length} Orders)
                   </p>
                 </div>
               </div>
@@ -1501,7 +1477,7 @@ export default function SalesTargetManagementView({
                   <tr>
                     <th>Order No</th>
                     <th>Customer Name</th>
-                    <th>Date</th>
+                    <th>Order Date</th>
                     <th>Status</th>
                     <th style={{ textAlign: 'right' }}>Order Total</th>
                   </tr>
@@ -1517,23 +1493,23 @@ export default function SalesTargetManagementView({
                     selectedTarget.qualifyingOrders.map((ord, idx) => (
                       <tr key={ord.id || idx}>
                         <td>
-                          <strong style={{ color: '#2563eb' }}>{ord.orderId || ord.orderNo || ord.id}</strong>
+                          <strong style={{ color: '#2563eb' }}>{ord.orderNumber || ord.id}</strong>
                         </td>
                         <td>
-                          <div>{ord.customer?.name || ord.customerName || ord.cust || 'Direct Customer'}</div>
-                          <div style={{ fontSize: '11px', color: '#64748b' }}>{ord.productName || ord.products || 'Finished Goods'}</div>
+                          <div>{ord.customerName || 'Direct Customer'}</div>
+                          <div style={{ fontSize: '11px', color: '#64748b' }}>{ord.productName || 'Sales Order Item'}</div>
                         </td>
                         <td>
-                          {normalizeDate(ord.createdAt || ord.date || ord.orderDate)}
+                          {normalizeDate(ord.orderDate || ord.createdAt)}
                         </td>
                         <td>
                           <span className="tm-badge tm-badge-active" style={{ fontSize: '10.5px' }}>
-                            {ord.orderLifecycleStatus || ord.workflowStatus || ord.status || 'CONFIRMED'}
+                            {ord.status || 'CONFIRMED'}
                           </span>
                         </td>
                         <td style={{ textAlign: 'right' }}>
                           <strong style={{ color: '#0f172a' }}>
-                            {formatCurrency(ord.grandTotal || ord.totalAmount || ord.amount || 0)}
+                            {formatCurrency(ord.totalAmount || 0)}
                           </strong>
                         </td>
                       </tr>
@@ -1580,7 +1556,9 @@ export default function SalesTargetManagementView({
                   <div style={{ fontSize: '20px', fontWeight: '800', color: '#0f172a', marginTop: '4px' }}>
                     {formatCurrency(selectedTarget.targetAmount)}
                   </div>
-                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>{selectedTarget.period} Window</div>
+                  <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>
+                    {selectedTarget.period} · {selectedTarget.startDate} → {selectedTarget.endDate}
+                  </div>
                 </div>
 
                 <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
@@ -1589,7 +1567,7 @@ export default function SalesTargetManagementView({
                     {formatCurrency(selectedTarget.achieved)}
                   </div>
                   <div style={{ fontSize: '11px', color: '#10b981', fontWeight: 'bold', marginTop: '2px' }}>
-                    {selectedTarget.pct}% Completed
+                    {selectedTarget.pctExact}% Completed ({selectedTarget.qualifyingOrdersCount} Orders)
                   </div>
                 </div>
               </div>
@@ -1612,21 +1590,23 @@ export default function SalesTargetManagementView({
                   </div>
                   <div className="tm-velocity-pill">
                     <span className="tm-velocity-pill-label">Days Left</span>
-                    <span className="tm-velocity-pill-value" style={{ color: '#ef4444' }}>{selectedTarget.daysRemaining} Days</span>
+                    <span className="tm-velocity-pill-value" style={{ color: selectedTarget.daysRemaining > 0 ? '#ef4444' : '#64748b' }}>
+                      {selectedTarget.daysRemaining} Days
+                    </span>
                     <span className="tm-velocity-pill-sub">Remaining</span>
                   </div>
                   <div className="tm-velocity-pill">
-                    <span className="tm-velocity-pill-label">Daily Run-Rate</span>
+                    <span className="tm-velocity-pill-label">Required Daily</span>
                     <span className="tm-velocity-pill-value highlight-primary">
                       {formatCurrency(selectedTarget.requiredDaily)}
                     </span>
-                    <span className="tm-velocity-pill-sub">Per day required</span>
+                    <span className="tm-velocity-pill-sub">Per day to hit goal</span>
                   </div>
                 </div>
               </div>
 
               <div style={{ padding: '14px', background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '10px', fontSize: '13px', color: '#166534' }}>
-                💡 <strong>Target Benchmark:</strong> At the current confirmed revenue rate of <strong>{formatCurrency(selectedTarget.achieved)}</strong>, this representative is <strong>{selectedTarget.status?.label || (typeof selectedTarget.status === 'string' ? selectedTarget.status : 'Active')}</strong> with {selectedTarget.qualifyingOrders?.length || 0} confirmed client purchases.
+                <strong>Summary:</strong> Verified confirmed revenue is <strong>{formatCurrency(selectedTarget.achieved)}</strong> across <strong>{selectedTarget.qualifyingOrdersCount}</strong> eligible orders ({selectedTarget.status?.label}).
               </div>
             </div>
 
