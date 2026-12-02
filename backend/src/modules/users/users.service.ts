@@ -9,6 +9,11 @@ import { SessionSecurityService } from '../../common/security/session-security.s
 import { hash } from 'bcrypt';
 import { randomUUID } from 'crypto';
 
+const RETIRED_CREDENTIAL_EMAILS = new Set([
+  'sana.r@himalayaerp.com',
+  'moksha.n@himalayaerp.com',
+]);
+
 @Injectable()
 export class UsersService {
   constructor(
@@ -16,11 +21,21 @@ export class UsersService {
     @Optional() private readonly sessionSecurity?: SessionSecurityService,
   ) {}
 
+  private isRetiredCredentialEmail(email?: string | null): boolean {
+    if (!email) return false;
+    return RETIRED_CREDENTIAL_EMAILS.has(String(email).trim().toLowerCase());
+  }
+
   async findByEmail(email: string) {
     if (!email) return null;
     const raw = String(email).trim();
     if (!raw) return null;
     const clean = raw.toLowerCase();
+
+    // Explicitly block retired credential emails (replaced by plant.h@himalayaerp.com & production@himalayaerp.com)
+    if (this.isRetiredCredentialEmail(clean)) {
+      return null;
+    }
 
     // 1. Candidate lookup list
     const candidates: string[] = [clean, raw];
@@ -71,23 +86,15 @@ export class UsersService {
       'sahad.dispatch': ['sahad.dispatch@himalayaerp.com'],
       'dispatch2': ['sahad.dispatch@himalayaerp.com'],
       'dispatch': ['ravikant.t@himalayaerp.com', 'sahad.dispatch@himalayaerp.com'],
-      'plant.head': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'planthead': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'plant.h': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'planth': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'plant.h@himalayaerp.com': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
+      'plant.head': ['plant.h@himalayaerp.com'],
+      'planthead': ['plant.h@himalayaerp.com'],
+      'plant.h': ['plant.h@himalayaerp.com'],
+      'planth': ['plant.h@himalayaerp.com'],
+      'plant.h@himalayaerp.com': ['plant.h@himalayaerp.com'],
       'plant.h@thehimalaya.cloud': ['plant.h@himalayaerp.com'],
-      'sana': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'sana.r': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'sana.r@himalayaerp.com': ['plant.h@himalayaerp.com', 'sana.r@himalayaerp.com'],
-      'production': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com', 'hussain.t@himalayaerp.com'],
-      'production@himalayaerp.com': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com'],
+      'production': ['production@himalayaerp.com', 'hussain.t@himalayaerp.com'],
+      'production@himalayaerp.com': ['production@himalayaerp.com'],
       'production@thehimalaya.cloud': ['production@himalayaerp.com'],
-      'moksha': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com'],
-      'moksha.n': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com'],
-      'moksha.n@himalayaerp.com': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com'],
-      'moksha.naik': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com'],
-      'moksha.naik@himalayaerp.com': ['production@himalayaerp.com', 'moksha.n@himalayaerp.com'],
       'hussain.t': ['hussain.t@himalayaerp.com'],
       'hussain': ['hussain.t@himalayaerp.com'],
       'store': ['makhdum@himalayaerp.com'],
@@ -122,8 +129,10 @@ export class UsersService {
     const uniqueCandidates = Array.from(new Set(candidates));
 
     for (const cand of uniqueCandidates) {
+      if (this.isRetiredCredentialEmail(cand)) continue;
       const user = await this.prisma.user.findFirst({
         where: {
+          deletedAt: null,
           OR: [
             { email: { equals: cand, mode: 'insensitive' } },
             { publicId: { equals: cand, mode: 'insensitive' } },
@@ -141,13 +150,14 @@ export class UsersService {
           },
         },
       });
-      if (user) return user;
+      if (user && !this.isRetiredCredentialEmail(user.email)) return user;
     }
 
     // 2. Search by username prefix if no '@' was provided (e.g. login with "ramesh" for "ramesh@...")
     if (!clean.includes('@')) {
       const userByPrefix = await this.prisma.user.findFirst({
         where: {
+          deletedAt: null,
           email: { startsWith: `${clean}@`, mode: 'insensitive' },
         },
         include: {
@@ -162,7 +172,9 @@ export class UsersService {
           },
         },
       });
-      if (userByPrefix) return userByPrefix;
+      if (userByPrefix && !this.isRetiredCredentialEmail(userByPrefix.email)) {
+        return userByPrefix;
+      }
     }
 
     // 3. Fallback: Search linked Employee by employeeCode, workEmail, personalEmail, or phoneNumber
@@ -179,12 +191,16 @@ export class UsersService {
     });
 
     if (linkedEmployee?.userId) {
-      return this.findById(linkedEmployee.userId);
+      const linkedUser = await this.findById(linkedEmployee.userId);
+      if (linkedUser && !linkedUser.deletedAt && !this.isRetiredCredentialEmail(linkedUser.email)) {
+        return linkedUser;
+      }
     }
 
     // 4. Fuzzy fallback in case legacy email contains accidental whitespace
     const userFuzzy = await this.prisma.user.findFirst({
       where: {
+        deletedAt: null,
         email: { contains: clean, mode: 'insensitive' },
       },
       include: {
@@ -199,7 +215,9 @@ export class UsersService {
         },
       },
     });
-    if (userFuzzy) return userFuzzy;
+    if (userFuzzy && !this.isRetiredCredentialEmail(userFuzzy.email)) {
+      return userFuzzy;
+    }
 
     return null;
   }
@@ -262,6 +280,17 @@ export class UsersService {
     const mapped: any[] = [];
 
     for (const u of users) {
+      if (this.isRetiredCredentialEmail(u.email)) {
+        const linkedRetiredEmp =
+          u.employee ||
+          empByUserId.get(u.id) ||
+          empByEmail.get((u.email || '').toLowerCase().trim());
+        if (linkedRetiredEmp?.id) {
+          matchedEmpIds.add(linkedRetiredEmp.id);
+        }
+        continue;
+      }
+
       const linkedEmp =
         u.employee ||
         empByUserId.get(u.id) ||
@@ -300,8 +329,9 @@ export class UsersService {
       });
     }
 
-    // Include any employees that don't have a linked user account yet
+    // Include any employees that don't have a linked user account yet (excluding retired credential emails)
     for (const emp of allEmployees) {
+      if (this.isRetiredCredentialEmail(emp.workEmail)) continue;
       if (!matchedEmpIds.has(emp.id) && !mapped.some((m) => m.employeeId === emp.id || m.employeeCode === emp.employeeCode)) {
         const empCode = emp.employeeCode || `EMP-${emp.id.slice(0, 4)}`;
         const empName = emp.fullName || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || 'Staff Member';

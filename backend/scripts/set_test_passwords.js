@@ -11,8 +11,6 @@ async function main() {
           'superadmin@himalayaerp.com',
           'plant.h@himalayaerp.com',
           'production@himalayaerp.com',
-          'moksha.n@himalayaerp.com',
-          'sana.r@himalayaerp.com',
           'trushna.g@himalayaerp.com',
           'ravikant.t@himalayaerp.com'
         ]

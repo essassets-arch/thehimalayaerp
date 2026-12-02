@@ -1643,7 +1643,12 @@ export class SuperAdminService implements OnApplicationBootstrap {
   }
 
   async getUsers() {
+    const retiredEmails = new Set([
+      'sana.r@himalayaerp.com',
+      'moksha.n@himalayaerp.com',
+    ]);
     const users = await this.prisma.user.findMany({
+      where: { deletedAt: null },
       include: {
         role: true,
         employee: {
@@ -1652,21 +1657,23 @@ export class SuperAdminService implements OnApplicationBootstrap {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return users.map((u) => ({
-      id: u.id,
-      publicId: u.publicId,
-      name: u.name,
-      email: u.email,
-      role: u.role?.name || 'Staff',
-      roleCode: u.role?.code,
-      roleId: u.roleId,
-      department: u.employee?.department?.name || u.role?.name || 'General',
-      dispatchCategory: u.dispatchCategory,
-      isActive: u.isActive,
-      status: u.isActive ? 'Active' : 'Disabled',
-      createdAt: u.createdAt,
-      updatedAt: u.updatedAt,
-    }));
+    return users
+      .filter((u) => !retiredEmails.has(String(u.email || '').trim().toLowerCase()))
+      .map((u) => ({
+        id: u.id,
+        publicId: u.publicId,
+        name: u.name,
+        email: u.email,
+        role: u.role?.name || 'Staff',
+        roleCode: u.role?.code,
+        roleId: u.roleId,
+        department: u.employee?.department?.name || u.role?.name || 'General',
+        dispatchCategory: u.dispatchCategory,
+        isActive: u.isActive,
+        status: u.isActive ? 'Active' : 'Disabled',
+        createdAt: u.createdAt,
+        updatedAt: u.updatedAt,
+      }));
   }
 
   /**
@@ -3500,15 +3507,21 @@ export class SuperAdminService implements OnApplicationBootstrap {
     }
     if (hasEmployeeFilter) userWhere.employee = { id: { in: employeeIds } };
     userWhere.deletedAt = null;
-    const usersList = await this.prisma.user.findMany({
-      where: userWhere,
-      include: {
-        role: true,
-        employee: {
-          include: { department: true },
+    const retiredEmails = new Set([
+      'sana.r@himalayaerp.com',
+      'moksha.n@himalayaerp.com',
+    ]);
+    const usersList = (
+      await this.prisma.user.findMany({
+        where: userWhere,
+        include: {
+          role: true,
+          employee: {
+            include: { department: true },
+          },
         },
-      },
-    });
+      })
+    ).filter((u) => !retiredEmails.has(String(u.email || '').trim().toLowerCase()));
 
     const userList = usersList.map((u) => ({
       username: u.email,

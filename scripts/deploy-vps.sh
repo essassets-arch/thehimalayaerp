@@ -81,32 +81,32 @@ docker exec -i "$POSTGRES_CONTAINER" psql -U "${POSTGRES_USER:-himalaya_erp_user
 
 docker exec -i "$POSTGRES_CONTAINER" psql -U "${POSTGRES_USER:-himalaya_erp_user}" -d "${POSTGRES_DB:-himalaya_erp}" -c "ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"siteInchargeName\" TEXT; ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"siteInchargeMobile\" TEXT; ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"deliveryAddress\" TEXT; ALTER TABLE \"Quotation\" ADD COLUMN IF NOT EXISTS \"address\" JSONB; ALTER TABLE \"Product\" ADD COLUMN IF NOT EXISTS \"isTrading\" BOOLEAN NOT NULL DEFAULT false; UPDATE \"Product\" SET \"isTrading\" = true WHERE \"productType\" = 'TRADING' OR \"dispatchCategory\" IN ('D2', 'DISPATCH 2', 'DISPATCH_2', 'CATEGORY 2', 'CATEGORY_2', 'CAT 2', 'CAT_2', '2'); CREATE TABLE IF NOT EXISTS \"PaymentFollowUpEntry\" (\"id\" TEXT NOT NULL, \"partyName\" TEXT NOT NULL, \"duePaymentAmount\" DECIMAL(18,2) NOT NULL DEFAULT 0, \"salesPerson\" TEXT, \"remarks\" TEXT, \"isArchived\" BOOLEAN NOT NULL DEFAULT false, \"createdAt\" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, \"updatedAt\" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP, \"createdById\" TEXT, \"updatedById\" TEXT, CONSTRAINT \"PaymentFollowUpEntry_pkey\" PRIMARY KEY (\"id\"));" 2>/dev/null || true
 
-echo "⚙️ Step 4b-2: Safely updating panel login credential emails (Plant Head & Production)..."
+echo "⚙️ Step 4b-2: Safely retiring old login emails (sana.r@himalayaerp.com & moksha.n@himalayaerp.com) with ZERO data loss..."
 docker exec -i "$POSTGRES_CONTAINER" psql -U "${POSTGRES_USER:-himalaya_erp_user}" -d "${POSTGRES_DB:-himalaya_erp}" -c "
 DO \$\$
 BEGIN
-  -- Plant Head: sana.r@himalayaerp.com -> plant.h@himalayaerp.com
-  IF EXISTS (SELECT 1 FROM \"User\" WHERE \"email\" = 'sana.r@himalayaerp.com') THEN
+  -- Safely retire sana.r@himalayaerp.com ONLY (never modify plant.h@himalayaerp.com, never hard-delete rows)
+  IF EXISTS (SELECT 1 FROM \"User\" WHERE LOWER(\"email\") = 'sana.r@himalayaerp.com') THEN
+    UPDATE \"RefreshSession\"
+      SET \"revokedAt\" = COALESCE(\"revokedAt\", NOW())
+      WHERE \"userId\" IN (SELECT \"id\" FROM \"User\" WHERE LOWER(\"email\") = 'sana.r@himalayaerp.com');
     UPDATE \"User\"
-      SET \"email\" = 'plant.h@himalayaerp.com', \"updatedAt\" = NOW()
-      WHERE \"email\" = 'sana.r@himalayaerp.com';
-  END IF;
-  IF EXISTS (SELECT 1 FROM \"Employee\" WHERE \"workEmail\" = 'sana.r@himalayaerp.com') THEN
-    UPDATE \"Employee\"
-      SET \"workEmail\" = 'plant.h@himalayaerp.com', \"updatedAt\" = NOW()
-      WHERE \"workEmail\" = 'sana.r@himalayaerp.com';
+      SET \"isActive\" = false,
+          \"deletedAt\" = COALESCE(\"deletedAt\", NOW()),
+          \"updatedAt\" = NOW()
+      WHERE LOWER(\"email\") = 'sana.r@himalayaerp.com';
   END IF;
 
-  -- Production: moksha.n@himalayaerp.com / moksha.naik@himalayaerp.com -> production@himalayaerp.com
-  IF EXISTS (SELECT 1 FROM \"User\" WHERE \"email\" IN ('moksha.n@himalayaerp.com', 'moksha.naik@himalayaerp.com')) THEN
+  -- Safely retire moksha.n@himalayaerp.com ONLY (never modify production@himalayaerp.com, never hard-delete rows)
+  IF EXISTS (SELECT 1 FROM \"User\" WHERE LOWER(\"email\") = 'moksha.n@himalayaerp.com') THEN
+    UPDATE \"RefreshSession\"
+      SET \"revokedAt\" = COALESCE(\"revokedAt\", NOW())
+      WHERE \"userId\" IN (SELECT \"id\" FROM \"User\" WHERE LOWER(\"email\") = 'moksha.n@himalayaerp.com');
     UPDATE \"User\"
-      SET \"email\" = 'production@himalayaerp.com', \"updatedAt\" = NOW()
-      WHERE \"email\" IN ('moksha.n@himalayaerp.com', 'moksha.naik@himalayaerp.com');
-  END IF;
-  IF EXISTS (SELECT 1 FROM \"Employee\" WHERE \"workEmail\" IN ('moksha.n@himalayaerp.com', 'moksha.naik@himalayaerp.com')) THEN
-    UPDATE \"Employee\"
-      SET \"workEmail\" = 'production@himalayaerp.com', \"updatedAt\" = NOW()
-      WHERE \"workEmail\" IN ('moksha.n@himalayaerp.com', 'moksha.naik@himalayaerp.com');
+      SET \"isActive\" = false,
+          \"deletedAt\" = COALESCE(\"deletedAt\", NOW()),
+          \"updatedAt\" = NOW()
+      WHERE LOWER(\"email\") = 'moksha.n@himalayaerp.com';
   END IF;
 END \$\$;
 " 2>/dev/null || true
