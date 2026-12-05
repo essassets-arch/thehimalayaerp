@@ -3,7 +3,9 @@ import {
   NotFoundException,
   BadRequestException,
 } from '@nestjs/common';
+import { SalesOrderStatus } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service';
+import { isTradingProduct } from '../../common/utils/trading-product.util';
 import { WorkflowService } from '../workflow/workflow.service';
 import { SequenceService } from '../../common/sequence/sequence.service';
 import { Decimal } from '@prisma/client/runtime/library';
@@ -1771,11 +1773,56 @@ export class QuotationsService {
       );
       const products = await tx.product.findMany({
         where: { id: { in: quotation.items.map((item) => item.productId) } },
-        select: { id: true, name: true, sku: true, unit: true },
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          unit: true,
+          category: true,
+          productType: true,
+          dispatchCategory: true,
+          isTrading: true,
+        },
       });
       const productById = new Map(
         products.map((product) => [product.id, product]),
       );
+
+      // Classify quotation items authoritatively from Product Master (Plant Head Products)
+      // Trading products (Dispatch 2 - Sahad Dispatch) bypass factory production and route directly to Dispatch 2.
+      const hasAnyTrading = quotation.items.some((item) => {
+        const prod = productById.get(item.productId);
+        return isTradingProduct(prod, item);
+      });
+      const hasAnyManufacturing = quotation.items.some((item) => {
+        const prod = productById.get(item.productId);
+        return !isTradingProduct(prod, item);
+      });
+      const isPureTrading = hasAnyTrading && !hasAnyManufacturing;
+
+      let resolvedWorkflowStateId = soInitialState?.id;
+      let resolvedOrderStatus: SalesOrderStatus = SalesOrderStatus.DRAFT;
+      let resolvedConfirmedAt: Date | undefined = undefined;
+      let resolvedRemarks: string | undefined = undefined;
+
+      if (isPureTrading) {
+        const readyDispatchState = await tx.workflowState.findFirst({
+          where: { workflow: { code: 'SALES_ORDER' }, code: 'READY_FOR_DISPATCH' },
+        });
+        if (readyDispatchState) resolvedWorkflowStateId = readyDispatchState.id;
+        resolvedOrderStatus = SalesOrderStatus.READY_FOR_DISPATCH;
+        resolvedConfirmedAt = new Date();
+        resolvedRemarks = 'Direct to Dispatch 2 (Sahad Dispatch)';
+      } else if (hasAnyTrading) {
+        // Mixed order: confirm immediately so trading items appear in Dispatch 2 right away,
+        // while manufacturing items remain routable to Plant Head.
+        const confirmedState = await tx.workflowState.findFirst({
+          where: { workflow: { code: 'SALES_ORDER' }, code: 'CONFIRMED' },
+        });
+        if (confirmedState) resolvedWorkflowStateId = confirmedState.id;
+        resolvedOrderStatus = SalesOrderStatus.CONFIRMED;
+        resolvedConfirmedAt = new Date();
+      }
 
       const qtnAny = quotation as any;
       const freightCost = Number(
@@ -1817,7 +1864,10 @@ export class QuotationsService {
             quotation.lead?.salesExecutiveId ||
             quotation.lead?.createdById ||
             userId,
-          workflowStateId: soInitialState?.id,
+          workflowStateId: resolvedWorkflowStateId,
+          status: resolvedOrderStatus,
+          ...(resolvedConfirmedAt ? { confirmedAt: resolvedConfirmedAt } : {}),
+          ...(resolvedRemarks ? { remarks: resolvedRemarks } : {}),
           createdById: userId,
           paymentTerms: paymentTermsStr,
           paymentTermDays: termDays,

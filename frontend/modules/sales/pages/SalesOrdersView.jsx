@@ -314,10 +314,10 @@ export default function SalesOrdersView() {
   const [sendingOrderId, setSendingOrderId] = useState(null);
 
   const handleUpdateOrderStatus = async (orderId, newStatus) => {
-    // The table action uses SEND_TO_PLANT while the order detail sheet uses
-    // PLANT_PENDING.  They are the same workflow transition.
-    if (['PLANT_PENDING', 'SEND_TO_PLANT'].includes(newStatus)) {
+    // Handle both manufacturing routing (SEND_TO_PLANT / PLANT_PENDING) and trading routing (SEND_TO_DISPATCH_2).
+    if (['PLANT_PENDING', 'SEND_TO_PLANT', 'SEND_TO_DISPATCH_2'].includes(newStatus)) {
       if (sendingOrderId) return;
+      const isDispatch2Action = newStatus === 'SEND_TO_DISPATCH_2';
       // The desktop table already asks for confirmation. The mobile card and
       // detail sheet delegate confirmation to this handler.
       if (newStatus === 'PLANT_PENDING') {
@@ -340,8 +340,24 @@ export default function SalesOrdersView() {
         const targetId = order?.id || orderId;
         const expectedVersion = order?.version || 1;
         if (process.env.NEXT_PUBLIC_DATA_SOURCE_MODE !== 'local') {
-          const res = await sendToPlantHead(targetId, { expectedVersion, orderId: targetId });
-          if (res && res.success === false) throw new Error(res.error || res.message || 'Failed to send to plant head');
+          if (isDispatch2Action) {
+            const encodedId = encodeURIComponent(String(targetId));
+            await fetch(`/api/backend/sales/orders/${encodedId}/confirm`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                ...(typeof window !== 'undefined' && (localStorage.getItem('token') || localStorage.getItem('himalaya_token'))
+                  ? { Authorization: `Bearer ${localStorage.getItem('token') || localStorage.getItem('himalaya_token')}` }
+                  : {}),
+              },
+              body: JSON.stringify({ action: 'CONFIRM', orderId: targetId, id: targetId }),
+            }).catch(() => null);
+            const res = await sendToPlantHead(targetId, { expectedVersion, orderId: targetId, action: 'SEND_TO_DISPATCH_2' });
+            if (res && res.success === false) throw new Error(res.error || res.message || 'Failed to send to Dispatch 2');
+          } else {
+            const res = await sendToPlantHead(targetId, { expectedVersion, orderId: targetId });
+            if (res && res.success === false) throw new Error(res.error || res.message || 'Failed to send to plant head');
+          }
         } else {
           useERPStore.getState().sendOrderToPlantHead(targetId);
         }
@@ -352,12 +368,14 @@ export default function SalesOrdersView() {
             icon: 'success',
           });
         }
+        return true;
       } catch (error) {
         await Swal.fire({
           title: 'Unable to Send Order',
           text: error instanceof Error ? error.message : String(error),
           icon: 'error',
         });
+        return false;
       } finally {
         setSendingOrderId(null);
       }

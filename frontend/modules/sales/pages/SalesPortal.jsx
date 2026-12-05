@@ -1299,16 +1299,22 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
           if (isTrading) {
             showToast('Routing trading order to Dispatch 2…');
             try {
-              // Confirm first if required
-              await backendFetch(`/api/backend/sales/orders/${encodedId}/confirm`, {
+              // Confirm first (pure trading orders transition directly to READY_FOR_DISPATCH)
+              const confirmRes = await backendFetch(`/api/backend/sales/orders/${encodedId}/confirm`, {
                 method: 'POST',
                 body: { action: 'CONFIRM', orderId: orderDbId, id: orderDbId, actor: user?.name || 'Sales' },
               }).catch(() => null);
 
-              await backendFetch(`/api/backend/sales/orders/${encodedId}/send-to-plant-head`, {
-                method: 'POST',
-                body: { action: 'SEND_TO_DISPATCH_2', orderId: orderDbId, id: orderDbId, actor: user?.name || 'Sales' },
-              });
+              const confirmedStatus = String(
+                confirmRes?.order?.status || confirmRes?.data?.order?.status || confirmRes?.status || ''
+              ).toUpperCase();
+
+              if (confirmedStatus !== 'READY_FOR_DISPATCH') {
+                await backendFetch(`/api/backend/sales/orders/${encodedId}/send-to-plant-head`, {
+                  method: 'POST',
+                  body: { action: 'SEND_TO_DISPATCH_2', orderId: orderDbId, id: orderDbId, actor: user?.name || 'Sales' },
+                });
+              }
 
               dispatch({
                 type: 'UPDATE_ORDER_STATUS',

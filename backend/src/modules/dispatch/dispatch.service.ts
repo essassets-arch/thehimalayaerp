@@ -2421,8 +2421,22 @@ export class DispatchService {
     if (isD1User) {
       soWhereStatus = { in: ['READY_FOR_DISPATCH', 'COMPLETED'] };
     } else if (isD2User) {
-      soWhereStatus = { notIn: ['CANCELLED', 'LOST', 'DRAFT'] };
-      soWhereExtra = {};
+      // Dispatch 2 (Sahad Dispatch): include all active/confirmed orders containing trading items,
+      // plus any legacy confirmed-quotation orders still sitting in DRAFT status (zero DB mutation).
+      soWhereStatus = undefined;
+      soWhereExtra = {
+        OR: [
+          { status: { notIn: ['CANCELLED', 'LOST', 'DRAFT'] } },
+          {
+            status: 'DRAFT',
+            OR: [
+              { quotationId: { not: null } },
+              { sourceQuotationId: { not: null } },
+              { confirmedAt: { not: null } },
+            ],
+          },
+        ],
+      };
     }
 
     const workOrderTenantScope = this.getWorkOrderTenantScope(companyId);
@@ -2688,7 +2702,7 @@ export class DispatchService {
         this.prisma.salesOrder
           .findMany({
             where: {
-              status: soWhereStatus,
+              ...(soWhereStatus ? { status: soWhereStatus } : {}),
               deletedAt: null,
               ...(companyId && !isSuperAdmin ? { customer: { companyId } } : {}),
               ...soWhereExtra,

@@ -1144,7 +1144,42 @@ export class SalesService {
       });
       if (!order) throw new NotFoundException(`Sales Order ${cleanId} not found`);
 
+      // Determine if order is purely trading products
+      const isPureTrading = isPureTradingOrder(order);
+
       if (actionName === 'SEND_TO_PLANT' || actionName === 'SEND_TO_DISPATCH_2') {
+        // Idempotent success: if a trading order was already placed in READY_FOR_DISPATCH on CONFIRM,
+        // do not throw 400 when Sales clicks "Send to Dispatch 2" again.
+        if (
+          order.status === SalesOrderStatus.READY_FOR_DISPATCH &&
+          (actionName === 'SEND_TO_DISPATCH_2' || isPureTrading)
+        ) {
+          const existingWithPlan = await tx.salesOrder.findUniqueOrThrow({
+            where: { id: order.id },
+            include: {
+              customer: true,
+              salesExecutive: { select: { id: true, name: true, email: true } },
+              items: { include: { product: true } },
+              workflowState: true,
+              productionPlans: {
+                orderBy: { createdAt: 'desc' },
+                take: 1,
+                include: { workOrders: true },
+              },
+            },
+          });
+          const mappedExisting = await this.mapSalesOrderWithFulfillment(
+            existingWithPlan,
+            existingWithPlan.customer.companyId,
+          );
+          return {
+            success: true,
+            message: `Order ${order.orderNumber} is already ready for Dispatch 2.`,
+            order: mappedExisting,
+            originalOrder: existingWithPlan,
+          };
+        }
+
         const nonRoutableStatuses: SalesOrderStatus[] = [
           SalesOrderStatus.SENT_TO_PLANT,
           SalesOrderStatus.SENT_TO_PLANT_HEAD,
@@ -1196,9 +1231,6 @@ export class SalesService {
       );
       if (result?.nextStateId) nextStateId = result.nextStateId;
 
-      // Determine if order is purely trading products
-      const isPureTrading = isPureTradingOrder(order);
-
       const statusByAction: Partial<Record<string, SalesOrderStatus>> = {
         SUBMIT: SalesOrderStatus.PENDING_APPROVAL,
         CONFIRM: isPureTrading
@@ -1243,7 +1275,9 @@ export class SalesService {
           ...(statusByAction[actionName]
             ? { status: statusByAction[actionName] }
             : {}),
-          ...(actionName === 'CONFIRM' ? { confirmedAt: new Date() } : {}),
+          ...(actionName === 'CONFIRM' || actionName === 'SEND_TO_DISPATCH_2'
+            ? { confirmedAt: order.confirmedAt || new Date() }
+            : {}),
           ...(dto.remarks
             ? { remarks: dto.remarks }
             : isPureTrading && (actionName === 'SEND_TO_PLANT' || actionName === 'SEND_TO_DISPATCH_2')
@@ -1397,7 +1431,7 @@ export class SalesService {
       const order = result.originalOrder;
       const companyId = order.customer?.companyId;
 
-      if (dto.action === 'SEND_TO_PLANT' || dto.action === 'SEND_TO_DISPATCH_2') {
+      if (dto.action === 'CONFIRM' || dto.action === 'SEND_TO_PLANT' || dto.action === 'SEND_TO_DISPATCH_2') {
         const productIds = order.items.map((i: any) => i.productId).filter(Boolean);
         const orderProducts = await this.prisma.product.findMany({
           where: { id: { in: productIds } },
@@ -1405,12 +1439,16 @@ export class SalesService {
         });
         const productMap = new Map(orderProducts.map((p) => [p.id, p]));
 
+        const hasAnyTrading = order.items.some((item: any) => {
+          const prod = productMap.get(item.productId);
+          return isTradingProduct(prod, item);
+        });
         const hasManufacturing = order.items.some((item: any) => {
           const prod = productMap.get(item.productId);
           return !isTradingProduct(prod, item);
         });
 
-        if (!hasManufacturing) {
+        if (hasAnyTrading) {
           notificationsService
             .notifyRole({
               companyId,
@@ -1429,7 +1467,9 @@ export class SalesService {
                 err.message,
               ),
             );
-        } else {
+        }
+
+        if (hasManufacturing && (dto.action === 'SEND_TO_PLANT' || dto.action === 'SEND_TO_DISPATCH_2')) {
           notificationsService
             .notifyRole({
               companyId,

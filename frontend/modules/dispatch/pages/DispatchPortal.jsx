@@ -182,13 +182,16 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
     : (isDispatch2Portal ? 'D2' : 'D1');
 
   const lastFetchTimeRef = useRef(0);
+  const lastFetchedCatRef = useRef(null);
 
   const fetchDashboardData = async (force = false) => {
     const now = Date.now();
-    if (!force && now - lastFetchTimeRef.current < 20000) {
+    const catChanged = lastFetchedCatRef.current !== effectiveDispatchCat;
+    if (!force && !catChanged && now - lastFetchTimeRef.current < 20000) {
       return;
     }
     lastFetchTimeRef.current = now;
+    lastFetchedCatRef.current = effectiveDispatchCat;
     setDashboardLoading(true);
     try {
       const catParam = effectiveDispatchCat ? `?category=${effectiveDispatchCat}` : '';
@@ -353,7 +356,7 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
     fetchDashboardData(false);
     if (currentView === 'dashboard') fetchDispatchTargetAchievement();
     if (currentView === 'replacements' || currentView === 'history') fetchReplacementDispatches();
-  }, [currentView]);
+  }, [currentView, effectiveDispatchCat]);
 
   const [selectedOrderForDispatch, setSelectedOrderForDispatch] = useState(null);
   const [selectedOrderNos, setSelectedOrderNos] = useState([]);
