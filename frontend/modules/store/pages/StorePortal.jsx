@@ -1471,7 +1471,6 @@ export default function StorePortal() {
     };
 
     // 2. Raw Inventory Ledger View
-  const renderRawInventory = () => {
   const handleDeleteMaterial = async (item) => {
     if (!item) return;
     const currentStock = Number(item.stock ?? 0);
@@ -1569,6 +1568,7 @@ export default function StorePortal() {
     }
   };
 
+  const renderRawInventory = () => {
     const handleQuickStockIn = (item) => {
       Swal.fire({
         title: `Receive Stock: ${item.material}`,

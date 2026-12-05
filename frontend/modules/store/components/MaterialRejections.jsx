@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { useERPStore } from '../../../store/erpStore';
 import { selectMaterialRejections } from '../../../store/procurementSelectors';
-import { submitMaterialRejection } from '../../../store/procurementActions';
+import { submitMaterialRejection, createReplacementGRN } from '../../../store/procurementActions';
 import { ProcurementStatusBadge } from '../../procurement/components/ProcurementStatusBadge';
 import { PackageX, Plus } from 'lucide-react';
 import Swal from 'sweetalert2';

@@ -23,22 +23,38 @@ import { useAuthStore } from '@/store/authStore';
 const ROUTE_ROLE_MAP: Record<string, string[]> = {
   'super-admin':    ['Super Admin', 'SUPER_ADMIN', 'ADMIN', 'Admin'],
   'admin':          ['Admin', 'Super Admin', 'ADMIN', 'SUPER_ADMIN'],
-  'sales':          ['Sales', 'Sales Admin', 'Sales Executive', 'Sales Manager', 'SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'Super Admin', 'SALES', 'SALES_EXECUTIVE', 'SALES_MANAGER', 'ADMIN', 'SUPER_ADMIN'],
-  'supersales':     ['SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
+  'sales':          ['Sales', 'Sales Admin', 'Sales Executive', 'Sales Manager', 'Sales Intern', 'SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'SUPERSALES_1', 'SUPERSALES_2', 'Super Admin', 'SALES', 'SALES_ADMIN', 'SALES_EXECUTIVE', 'SALES_MANAGER', 'SALES_INTERN', 'ADMIN', 'SUPER_ADMIN'],
+  'supersales':     ['SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'SUPERSALES_1', 'SUPERSALES_2', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
   'plant-head':     ['Plant Head', 'Super Admin', 'PLANT_HEAD', 'ADMIN', 'SUPER_ADMIN'],
-  'production':     ['Production', 'Production Planner', 'Production Operator', 'Plant Head', 'Super Admin', 'PRODUCTION', 'PRODUCTION_PLANNER', 'PRODUCTION_OPERATOR', 'ADMIN', 'SUPER_ADMIN', 'PLANT_HEAD'],
-  'store':          ['Store', 'Store Manager', 'Plant Head', 'Super Admin', 'STORE', 'STORE_MANAGER', 'ADMIN', 'SUPER_ADMIN', 'PLANT_HEAD'],
-  'qc':             ['QC', 'QC Inspector', 'Plant Head', 'Super Admin', 'QC_INSPECTOR', 'ADMIN', 'SUPER_ADMIN', 'QC', 'PLANT_HEAD'],
+  'production':     ['Production', 'Production Planner', 'Production Operator', 'Production Manager', 'Plant Head', 'Super Admin', 'PRODUCTION', 'PRODUCTION_PLANNER', 'PRODUCTION_OPERATOR', 'PRODUCTION_MANAGER', 'ADMIN', 'SUPER_ADMIN', 'PLANT_HEAD'],
+  'store':          ['Store', 'Store Manager', 'Store Executive', 'Plant Head', 'Super Admin', 'STORE', 'STORE_MANAGER', 'STORE_EXECUTIVE', 'ADMIN', 'SUPER_ADMIN', 'PLANT_HEAD'],
+  'qc':             ['QC', 'QC Inspector', 'QC Manager', 'Plant Head', 'Super Admin', 'QC_INSPECTOR', 'QC_MANAGER', 'ADMIN', 'SUPER_ADMIN', 'QC', 'PLANT_HEAD'],
   'dispatch':       ['Dispatch', 'Dispatch 1', 'Dispatch Executive', 'DISPATCH', 'DISPATCH_1', 'DISPATCH_EXECUTIVE', 'Super Admin', 'Plant Head', 'PLANT_HEAD', 'Production Manager', 'Production Planner', 'Production Operator', 'Production', 'QC', 'ADMIN', 'SUPER_ADMIN'],
-  'dispatch-2':     ['Dispatch 2', 'DISPATCH_2', 'Super Admin', 'Plant Head', 'PLANT_HEAD', 'Production Manager', 'Production Planner', 'Production Operator', 'Production', 'QC', 'ADMIN', 'SUPER_ADMIN'],
+  'dispatch-2':     ['Dispatch 2', 'DISPATCH_2', 'DISPATCH2', 'Super Admin', 'Plant Head', 'PLANT_HEAD', 'Production Manager', 'Production Planner', 'Production Operator', 'Production', 'QC', 'ADMIN', 'SUPER_ADMIN'],
   'finance-executive': ['Finance Executive', 'FINANCE_EXECUTIVE', 'Finance Manager', 'Finance Lead', 'Finance', 'FINANCE', 'FINANCE_MANAGER', 'FINANCE_LEAD', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
   'finance':        ['Finance', 'Finance Executive', 'FINANCE_EXECUTIVE', 'Finance Manager', 'Finance Lead', 'FINANCE', 'FINANCE_MANAGER', 'FINANCE_LEAD', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
-  'hr':             ['HR', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'HR_EXECUTIVE'],
-  'back-office':    ['Back Office', 'BACK_OFFICE', 'back-office', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
-  'crm':            ['Sales', 'Sales Admin', 'Sales Executive', 'Sales Manager', 'SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
-  'orders':         ['Sales', 'Sales Admin', 'Sales Executive', 'Sales Manager', 'SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'Plant Head', 'PLANT_HEAD', 'Production', 'PRODUCTION', 'Dispatch', 'Dispatch 1', 'Dispatch 2', 'Dispatch Executive', 'DISPATCH', 'DISPATCH_1', 'DISPATCH_2', 'DISPATCH_EXECUTIVE', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
-  'employee':       ['HR', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN', 'Employee', 'EMPLOYEE'],
+  'hr':             ['HR', 'HR Manager', 'HR Executive', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN', 'HR_MANAGER', 'HR_EXECUTIVE'],
+  'back-office':    ['Back Office', 'BACK_OFFICE', 'back-office', 'Data Analyst', 'DATA_ANALYST', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
+  'crm':            ['Sales', 'Sales Admin', 'Sales Executive', 'Sales Manager', 'Sales Intern', 'SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
+  'orders':         ['Sales', 'Sales Admin', 'Sales Executive', 'Sales Manager', 'Sales Intern', 'SuperSales', 'SuperSales 1', 'SuperSales 2', 'SUPER_SALES', 'Plant Head', 'PLANT_HEAD', 'Production', 'PRODUCTION', 'Production Planner', 'PRODUCTION_PLANNER', 'Production Operator', 'PRODUCTION_OPERATOR', 'Dispatch', 'Dispatch 1', 'Dispatch 2', 'Dispatch Executive', 'DISPATCH', 'DISPATCH_1', 'DISPATCH_2', 'DISPATCH_EXECUTIVE', 'Finance', 'FINANCE', 'Finance Manager', 'FINANCE_MANAGER', 'Finance Executive', 'FINANCE_EXECUTIVE', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN'],
+  'employee':       ['HR', 'HR_MANAGER', 'HR_EXECUTIVE', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN', 'Employee', 'EMPLOYEE'],
 };
+
+function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token || typeof token !== 'string') return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload?.exp === 'number') {
+      return payload.exp * 1000 <= Date.now() + 5000;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
 
 interface AuthGuardProps {
   children: React.ReactNode;
@@ -62,9 +78,9 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         return;
       }
 
-      // Case 1: Token in memory or persisted in storage & not a demo token — allow render
+      // Case 1: Valid non-expired token in memory or persisted in storage — allow render
       const effectiveToken = accessToken || (typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('himalaya_token') || sessionStorage.getItem('token')) : null);
-      if (effectiveToken && !effectiveToken.startsWith('demo-token-')) {
+      if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken)) {
         if (!accessToken) setAccessToken(effectiveToken);
         if (!cancelled) setStatus('allowed');
         return;
@@ -273,41 +289,50 @@ function getUserRoleName(rawRole: any): string {
   return <>{children}</>;
 }
 
-function getDefaultPath(role: string): string {
+function getDefaultPath(role: any): string {
+  const roleStr = typeof role === 'object' ? String(role?.code || role?.role || role?.name || '') : String(role || '');
+  const normalizedKey = roleStr.trim().toUpperCase().replace(/[\s-]+/g, '_');
+
   const map: Record<string, string> = {
-    'Sales': '/sales/dashboard',
-    'Sales Admin': '/sales/dashboard',
-    'Sales Executive': '/sales/dashboard',
-    'Sales Manager': '/sales/dashboard',
-    'SuperSales': '/supersales/dashboard',
-    'SuperSales 1': '/supersales/dashboard',
-    'SuperSales 2': '/supersales/dashboard',
+    'SALES': '/sales/dashboard',
+    'SALES_ADMIN': '/sales/dashboard',
+    'SALES_EXECUTIVE': '/sales/dashboard',
+    'SALES_MANAGER': '/sales/dashboard',
+    'SALES_INTERN': '/sales/dashboard',
+    'SUPERSALES': '/supersales/dashboard',
+    'SUPERSALES_1': '/supersales/dashboard',
+    'SUPERSALES_2': '/supersales/dashboard',
     'SUPER_SALES': '/supersales/dashboard',
-    'Plant Head': '/plant-head/dashboard',
-    'Production': '/production/dashboard',
-    'Production Planner': '/production/dashboard',
-    'Production Operator': '/production/dashboard',
-    'Store': '/store/dashboard',
-    'Store Manager': '/store/dashboard',
+    'SUPER_SALES_1': '/supersales/dashboard',
+    'SUPER_SALES_2': '/supersales/dashboard',
+    'PLANT_HEAD': '/plant-head/dashboard',
+    'PRODUCTION': '/production/dashboard',
+    'PRODUCTION_PLANNER': '/production/dashboard',
+    'PRODUCTION_OPERATOR': '/production/dashboard',
+    'PRODUCTION_MANAGER': '/production/dashboard',
+    'STORE': '/store/dashboard',
+    'STORE_MANAGER': '/store/dashboard',
+    'STORE_EXECUTIVE': '/store/dashboard',
     'QC': '/qc/dashboard',
-    'QC Inspector': '/qc/dashboard',
-    'Dispatch': '/dispatch/dashboard',
-    'Dispatch 1': '/dispatch/dashboard',
-    'Dispatch Executive': '/dispatch/dashboard',
+    'QC_INSPECTOR': '/qc/dashboard',
+    'QC_MANAGER': '/qc/dashboard',
+    'DISPATCH': '/dispatch/dashboard',
+    'DISPATCH_1': '/dispatch/dashboard',
     'DISPATCH_EXECUTIVE': '/dispatch/dashboard',
-    'Dispatch 2': '/dispatch-2/dashboard',
     'DISPATCH_2': '/dispatch-2/dashboard',
-    'Finance': '/finance/dashboard',
-    'Finance Executive': '/finance-executive/dashboard',
-    'Finance Manager': '/finance/dashboard',
+    'DISPATCH2': '/dispatch-2/dashboard',
+    'FINANCE': '/finance/dashboard',
+    'FINANCE_EXECUTIVE': '/finance-executive/dashboard',
+    'FINANCE_MANAGER': '/finance/dashboard',
+    'FINANCE_LEAD': '/finance/dashboard',
     'HR': '/hr/dashboard',
-    'Back Office': '/back-office/appl-ar',
-    'BACK_OFFICE': '/back-office/appl-ar',
-    'back-office': '/back-office/appl-ar',
-    'Back Office / Admin': '/back-office/appl-ar',
-    'Admin': '/back-office/daily-report',
-    'ADMIN': '/back-office/daily-report',
-    'Super Admin': '/super-admin/dashboard',
+    'HR_MANAGER': '/hr/dashboard',
+    'HR_EXECUTIVE': '/hr/dashboard',
+    'BACK_OFFICE': '/back-office',
+    'DATA_ANALYST': '/back-office',
+    'ADMIN': '/admin/dashboard',
+    'SUPER_ADMIN': '/super-admin/dashboard',
+    'EMPLOYEE': '/employee/payslips',
   };
-  return map[role] || '/sales/dashboard';
+  return map[normalizedKey] || '/sales/dashboard';
 }

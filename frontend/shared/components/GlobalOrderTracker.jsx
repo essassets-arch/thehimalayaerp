@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { useRouter, usePathname, useParams } from 'next/navigation';
 import Swal from 'sweetalert2';
 import { useERP } from '../context/ERPContext';
 import { useAuth } from '../context/AuthContext';
@@ -36,7 +36,8 @@ const STATUS_COLORS = {
 
 export default function GlobalOrderTracker() {
   const { id } = useParams();
-  const navigate = useRouter();
+  const router = useRouter();
+  const navigate = router;
   
   // Parse and resolve Order Number from query parameter ID
   let orderNo = '';
@@ -66,7 +67,7 @@ export default function GlobalOrderTracker() {
     if (orderNo) {
       fetch(`/api/sales/orders/${orderNo}/timeline`, {
         headers: {
-          'Authorization': `Bearer mock_token_${user?.role?.replace(/ /g, '_') || 'Super_Admin'}`
+          'Authorization': `Bearer mock_token_${(typeof user?.role === 'string' ? user.role : user?.role?.code || user?.role?.name || 'Super_Admin').replace(/ /g, '_')}`
         }
       })
         .then(res => {
@@ -100,7 +101,7 @@ export default function GlobalOrderTracker() {
       <div className="app-card" style={{ padding: '60px 20px', textAlign: 'center' }}>
         <h2 style={{ color: 'var(--color-text-primary)' }}>Order Traceability Not Found</h2>
         <p style={{ color: 'var(--color-text-secondary)' }}>The search ID "{id}" could not be resolved to any order in the ERP database.</p>
-        <button className="form-submit-btn" style={{ maxWidth: '200px', margin: '20px auto 0' }} onClick={() => router.push(-1)}>
+        <button className="form-submit-btn" style={{ maxWidth: '200px', margin: '20px auto 0' }} onClick={() => router.back()}>
           Go Back
         </button>
       </div>
@@ -434,7 +435,7 @@ export default function GlobalOrderTracker() {
       {/* Header action bar */}
       <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
         <button 
-          onClick={() => router.push(-1)}
+          onClick={() => router.back()}
           style={{ background: 'rgba(255,255,255,0.04)', border: '1px solid var(--color-border)', borderRadius: '8px', width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: 'var(--color-text-primary)' }}
         >
           <ArrowLeft size={16} />

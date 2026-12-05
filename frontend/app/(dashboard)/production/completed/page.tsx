@@ -107,6 +107,15 @@ export default function CompletedOrdersPage() {
           String(so.id) === String(wo.productionPlan?.salesOrderId)
         );
 
+        const productName =
+          wo.product?.name ||
+          wo.salesOrderItem?.productNameSnapshot ||
+          wo.salesOrderItem?.product?.name ||
+          wo.productName ||
+          matchedSO?.items?.[0]?.productNameSnapshot ||
+          matchedSO?.items?.[0]?.product?.name ||
+          'Finished Product';
+
         return {
           ...wo,
           resolvedSoNumber: soNumber || matchedSO?.orderNumber || `SO-${wo.id.slice(0, 6).toUpperCase()}`,

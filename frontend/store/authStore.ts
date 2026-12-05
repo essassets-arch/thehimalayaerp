@@ -86,6 +86,13 @@ export const useAuthStore = create<AuthState>()(
       login: (role, user, accessToken) => {
         if (typeof window !== 'undefined') {
           try {
+            // Clear stale client-side department caches from any previous session on this browser
+            localStorage.removeItem('sales-store');
+            localStorage.removeItem('supersales-store');
+            localStorage.removeItem('sales-dashboard-cache');
+            localStorage.removeItem('current-sales-user');
+            localStorage.removeItem('himalaya-erp-store');
+
             sessionStorage.setItem('token', accessToken);
             sessionStorage.setItem('himalaya_token', accessToken);
             sessionStorage.setItem('erpUser', JSON.stringify(user));

@@ -156,6 +156,31 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
     return Array.from(map.values());
   }, [backendFinishedGoods, storeFinishedGoods, backendReadyWorkOrders]);
 
+  // ── Dispatch Category RBAC Filtering ─────────────────────────────────────
+  // Determine user's dispatch category: 'D1' vs 'D2' (declared before fetchDashboardData to prevent TDZ issues)
+  const userRoleStr = typeof user?.role === 'object' && user?.role !== null
+    ? String(user.role.code || user.role.name || '')
+    : String(user?.role || '');
+
+  const isDispatch2User =
+    String(user?.email || '').toLowerCase() === 'sahad.dispatch@himalayaerp.com' ||
+    userRoleStr.toUpperCase().includes('DISPATCH_2') ||
+    userRoleStr.toUpperCase().includes('DISPATCH 2') ||
+    user?.dispatchCategory === 'D2';
+
+  const isDispatch1User =
+    String(user?.email || '').toLowerCase() === 'ravikant.t@himalayaerp.com' ||
+    String(user?.email || '').toLowerCase() === 'ravikant.tiwari@himalayaerp.com' ||
+    userRoleStr.toUpperCase().includes('DISPATCH_1') ||
+    userRoleStr.toUpperCase().includes('DISPATCH 1') ||
+    user?.dispatchCategory === 'D1';
+
+  const effectiveDispatchCat = isDispatch2User
+    ? 'D2'
+    : isDispatch1User
+    ? 'D1'
+    : (isDispatch2Portal ? 'D2' : 'D1');
+
   const lastFetchTimeRef = useRef(0);
 
   const fetchDashboardData = async (force = false) => {
@@ -467,27 +492,6 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
   // Canonical Dispatch Queue (from Finished Goods & Live Backend Stock)
   const storeDispatchQueueOrders = useERPStore(s => s.dispatch?.dispatchOrders || s.state?.dispatch?.dispatchOrders) || [];
 
-  // ── Dispatch Category RBAC Filtering ─────────────────────────────────────
-  // Determine user's dispatch category: 'D1' vs 'D2'
-  const isDispatch2User = 
-    String(user?.email || "").toLowerCase() === "sahad.dispatch@himalayaerp.com" ||
-    String(user?.role || "").toUpperCase().includes("DISPATCH_2") ||
-    String(user?.role || "").toUpperCase().includes("DISPATCH 2") ||
-    user?.dispatchCategory === "D2";
-
-  const isDispatch1User = 
-    String(user?.email || "").toLowerCase() === "ravikant.t@himalayaerp.com" ||
-    String(user?.email || "").toLowerCase() === "ravikant.tiwari@himalayaerp.com" ||
-    String(user?.role || "").toUpperCase().includes("DISPATCH_1") ||
-    String(user?.role || "").toUpperCase().includes("DISPATCH 1") ||
-    user?.dispatchCategory === "D1";
-
-  const effectiveDispatchCat = isDispatch2User 
-    ? 'D2' 
-    : isDispatch1User 
-    ? 'D1' 
-    : (isDispatch2Portal ? 'D2' : 'D1');
-
   const filterOrdersByDispatch = useCallback((orderList) => {
     if (!Array.isArray(orderList)) return [];
 
@@ -564,7 +568,7 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
     const prodSt = String(o.productionStatus || '').toUpperCase();
     const isTrading = isTradingProduct(o) || o.dispatchCategory === 'D2' || (o.items && o.items.some(it => isTradingProduct(it) || it.dispatchCategory === 'D2'));
     
-    if (isTrading || currentCategory === 'D2') {
+    if (isTrading || effectiveDispatchCat === 'D2') {
       if (['CANCELLED', 'LOST', 'DRAFT'].includes(st)) return false;
       return !Boolean(o.dispatchedAt) && getRemainingQty(o) > 0;
     }
@@ -597,7 +601,7 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
       const prodSt = String(d.productionStatus || '').toUpperCase();
       const isTrading = isTradingProduct(d) || d.dispatchCategory === 'D2' || (d.items && d.items.some(it => isTradingProduct(it) || it.dispatchCategory === 'D2'));
 
-      if (isTrading || currentCategory === 'D2') {
+      if (isTrading || effectiveDispatchCat === 'D2') {
         if (['CANCELLED', 'LOST', 'DRAFT'].includes(st)) return false;
         return true;
       }
@@ -665,7 +669,7 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
     });
 
     return list;
-  }, [backendDispatchQueue, qcPassed]);
+  }, [backendDispatchQueue, qcPassed, effectiveDispatchCat, filterOrdersByDispatch]);
 
   React.useEffect(() => {
     setDispatchQuantities(prev => {

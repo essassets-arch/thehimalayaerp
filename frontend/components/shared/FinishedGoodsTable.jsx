@@ -3,6 +3,7 @@ import DataTable from '../../shared/components/DataTable';
 import StatusBadge from '../../shared/components/StatusBadge';
 import Swal from 'sweetalert2';
 import { backendFetch } from '@/lib/backendFetch';
+import { useERPStore } from '@/store/erpStore';
 
 export default function FinishedGoodsTable({ records = [], readOnly = false, showActions = false, onActionComplete = undefined }) {
   const getRecordAvailableQty = (record) => {

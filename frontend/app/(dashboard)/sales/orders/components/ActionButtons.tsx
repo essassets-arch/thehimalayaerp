@@ -23,7 +23,7 @@ interface ActionButtonsProps {
   order?: any;
 }
 
-export function ActionButtons({ orderId, status }: ActionButtonsProps) {
+export function ActionButtons({ orderId, status, order }: ActionButtonsProps) {
   const queryClient = useQueryClient();
   const [dialogConfig, setDialogConfig] = useState<{
     isOpen: boolean;

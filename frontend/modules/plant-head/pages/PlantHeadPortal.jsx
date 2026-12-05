@@ -725,7 +725,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
       }
     });
     if (!value) return;
-    approvePurchaseIndent(indent.id, value.remarks || 'Approved by Plant Head');
+    approveMaterialIndent(indent.id, value.remarks || 'Approved by Plant Head');
     apiClient.patch(`/plant-head/material-indents/${indent.id}/approve`, {
       items: value.approvedItems, remarks: value.remarks
     }).catch(() => { });

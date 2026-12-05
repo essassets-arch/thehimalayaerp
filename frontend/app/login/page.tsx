@@ -6,79 +6,116 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import { KeyRound, Mail, ShieldCheck, Eye, EyeOff, Lock } from 'lucide-react';
 
-function getDefaultPath(role: string): string {
+function extractRoleString(rawRole: any): string {
+  if (!rawRole) return '';
+  if (typeof rawRole === 'string') return rawRole.trim();
+  if (typeof rawRole === 'object') {
+    return String(rawRole.code || rawRole.role || rawRole.name || '').trim();
+  }
+  return String(rawRole).trim();
+}
+
+function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token || typeof token !== 'string') return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload?.exp === 'number') {
+      return payload.exp * 1000 <= Date.now() + 5000;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getDefaultPath(role: any): string {
+  const roleStr = extractRoleString(role);
+  const normalizedKey = roleStr.toUpperCase().replace(/[\s-]+/g, '_');
+
   const map: Record<string, string> = {
     'SALES': '/sales/dashboard',
     'SALES_ADMIN': '/sales/dashboard',
     'SALES_EXECUTIVE': '/sales/dashboard',
     'SALES_MANAGER': '/sales/dashboard',
+    'SALES_INTERN': '/sales/dashboard',
+    'SUPER_SALES': '/supersales/dashboard',
+    'SUPERSALES': '/supersales/dashboard',
+    'SUPERSALES_1': '/supersales/dashboard',
+    'SUPERSALES_2': '/supersales/dashboard',
+    'SUPER_SALES_1': '/supersales/dashboard',
+    'SUPER_SALES_2': '/supersales/dashboard',
     'PLANT_HEAD': '/plant-head/dashboard',
     'PRODUCTION': '/production/dashboard',
     'PRODUCTION_PLANNER': '/production/dashboard',
     'PRODUCTION_OPERATOR': '/production/dashboard',
+    'PRODUCTION_MANAGER': '/production/dashboard',
     'STORE': '/store/dashboard',
     'STORE_MANAGER': '/store/dashboard',
+    'STORE_EXECUTIVE': '/store/dashboard',
     'QC': '/qc/dashboard',
     'QC_INSPECTOR': '/qc/dashboard',
+    'QC_MANAGER': '/qc/dashboard',
     'DISPATCH': '/dispatch/dashboard',
+    'DISPATCH_1': '/dispatch/dashboard',
     'DISPATCH_EXECUTIVE': '/dispatch/dashboard',
     'DISPATCH_2': '/dispatch-2/dashboard',
+    'DISPATCH2': '/dispatch-2/dashboard',
     'FINANCE': '/finance/dashboard',
     'FINANCE_EXECUTIVE': '/finance-executive/dashboard',
     'FINANCE_MANAGER': '/finance/dashboard',
+    'FINANCE_LEAD': '/finance/dashboard',
     'HR': '/hr/dashboard',
+    'HR_MANAGER': '/hr/dashboard',
+    'HR_EXECUTIVE': '/hr/dashboard',
     'BACK_OFFICE': '/back-office',
-    'back-office': '/back-office',
+    'DATA_ANALYST': '/back-office',
     'ADMIN': '/admin/dashboard',
     'SUPER_ADMIN': '/super-admin/dashboard',
+    'EMPLOYEE': '/employee/payslips',
   };
 
-  const friendly: Record<string, string> = {
-    'Sales': '/sales/dashboard',
-    'Sales Admin': '/sales/dashboard',
-    'SuperSales': '/supersales/dashboard',
-    'Super Sales': '/supersales/dashboard',
-    'SUPER_SALES': '/supersales/dashboard',
-    'Plant Head': '/plant-head/dashboard',
-    'Production': '/production/dashboard',
-    'Production Planner': '/production/dashboard',
-    'Production Operator': '/production/dashboard',
-    'Store': '/store/dashboard',
-    'Store Manager': '/store/dashboard',
-    'QC': '/qc/dashboard',
-    'Dispatch': '/dispatch/dashboard',
-    'Dispatch 1': '/dispatch/dashboard',
-    'Dispatch Executive': '/dispatch/dashboard',
-    'Dispatch 2': '/dispatch-2/dashboard',
-    'Dispatch2': '/dispatch-2/dashboard',
-    'Finance': '/finance/dashboard',
-    'Finance Executive': '/finance-executive/dashboard',
-    'Finance Manager': '/finance/dashboard',
-    'HR': '/hr/dashboard',
-    'Back Office': '/back-office',
-    'BACK_OFFICE': '/back-office',
-    'back-office': '/back-office',
-    'Admin': '/admin/dashboard',
-    'Super Admin': '/super-admin/dashboard',
-  };
-
-  return map[role] || friendly[role] || '/sales/dashboard';
+  return map[normalizedKey] || '/sales/dashboard';
 }
 
 /** Map backend role codes to friendly display strings */
-function toFriendlyRole(code: string, email?: string): string {
-  const normalizedCode = (code || '').trim().toUpperCase();
+function toFriendlyRole(code: any, email?: string): string {
+  const normalizedCode = extractRoleString(code).toUpperCase().replace(/[\s-]+/g, '_');
   const acronymRoles: Record<string, string> = {
     HR: 'HR',
+    HR_MANAGER: 'HR',
+    HR_EXECUTIVE: 'HR',
     QC: 'QC',
+    QC_INSPECTOR: 'QC Inspector',
+    QC_MANAGER: 'QC',
     SUPER_SALES: 'SuperSales',
+    SUPERSALES: 'SuperSales',
+    SUPERSALES_1: 'SuperSales',
+    SUPERSALES_2: 'SuperSales',
+    SUPER_SALES_1: 'SuperSales',
+    SUPER_SALES_2: 'SuperSales',
+    SALES_EXECUTIVE: 'Sales Executive',
+    SALES_MANAGER: 'Sales Manager',
+    SALES_ADMIN: 'Sales Admin',
     DISPATCH_EXECUTIVE: 'Dispatch 1',
+    DISPATCH_1: 'Dispatch 1',
     DISPATCH_2: 'Dispatch 2',
+    DISPATCH2: 'Dispatch 2',
+    FINANCE_EXECUTIVE: 'Finance Executive',
+    FINANCE_MANAGER: 'Finance Manager',
+    FINANCE_LEAD: 'Finance Lead',
     BACK_OFFICE: 'Back Office',
+    DATA_ANALYST: 'Back Office',
     PRODUCTION_PLANNER: 'Production Planner',
     PRODUCTION_OPERATOR: 'Production Operator',
+    PRODUCTION_MANAGER: 'Production Manager',
     PLANT_HEAD: 'Plant Head',
     STORE_MANAGER: 'Store Manager',
+    STORE_EXECUTIVE: 'Store',
+    SUPER_ADMIN: 'Super Admin',
+    ADMIN: 'Admin',
   };
 
   return acronymRoles[normalizedCode] || normalizedCode
@@ -142,11 +179,16 @@ export default function LoginPage() {
       } catch { return null; }
     })() : null);
 
-    if (effectiveToken && !effectiveToken.startsWith('demo-token-') && (isAuthenticated || effectiveUser)) {
-      const targetRole = (effectiveUser?.role || role || '') as string;
+    if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken) && (isAuthenticated || effectiveUser)) {
+      const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || '';
       const targetPath = getDefaultPath(targetRole);
       router.replace(targetPath);
       return;
+    }
+    if (effectiveToken && isJwtExpired(effectiveToken)) {
+      try {
+        useAuthStore.getState().logout?.();
+      } catch {}
     }
     setCheckingSession(false);
   }, [isAuthenticated, accessToken, user, role, router]);
@@ -156,10 +198,11 @@ export default function LoginPage() {
     setError('');
 
     try {
+      const cleanEmail = (loginEmail || '').trim();
       const res = await fetch('/api/backend/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: loginEmail, identifier: loginEmail, password: loginPass }),
+        body: JSON.stringify({ email: cleanEmail, identifier: cleanEmail, password: loginPass }),
       });
 
       const json = await res.json().catch(() => null);
@@ -184,10 +227,11 @@ export default function LoginPage() {
         throw new Error('Unexpected response from server. Missing access token.');
       }
 
-      const friendlyRole = toFriendlyRole(receivedUser.role, receivedUser.email);
-      login(friendlyRole, { ...receivedUser, role: friendlyRole }, receivedToken);
+      const rawRoleCode = extractRoleString(receivedUser.role);
+      const friendlyRole = toFriendlyRole(rawRoleCode, receivedUser.email);
+      login(friendlyRole, { ...receivedUser, role: friendlyRole, roleCode: rawRoleCode }, receivedToken);
 
-      const redirectPath = getDefaultPath(receivedUser.role);
+      const redirectPath = getDefaultPath(rawRoleCode || friendlyRole);
       window.location.href = redirectPath;
     } catch (err: any) {
       setError(err.message || 'Login failed. Please try again.');

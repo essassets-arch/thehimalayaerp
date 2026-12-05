@@ -6,6 +6,7 @@ import {
   CreditCard, Eye, Download, Share2, Printer, Plus, X, ArrowUpDown, ChevronDown, Bell
 } from 'lucide-react';
 import { useERPStore } from '../store/erpStore';
+import Swal from 'sweetalert2';
 import { getPaymentStatus, formatRemainingDays } from '../utils/paymentTerms';
 import ReminderModal from '../shared/components/ReminderModal.jsx';
 import { apiClient } from '../shared/api/client.js';

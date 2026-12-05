@@ -123,9 +123,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   if (!mounted) return null;
 
   const routeModule = pathname?.split('/').filter(Boolean)[0];
+  const rawRoleStr = typeof user?.role === 'string'
+    ? user.role
+    : (user?.role as any)?.code || (user?.role as any)?.name || '';
   const roleClass = routeModule
     ? `role-${routeModule}`
-    : user ? `role-${user.role.toLowerCase().replace(/\s+/g, '-')}` : '';
+    : rawRoleStr ? `role-${String(rawRoleStr).toLowerCase().replace(/\s+/g, '-')}` : '';
 
   return (
     <AuthGuard>
