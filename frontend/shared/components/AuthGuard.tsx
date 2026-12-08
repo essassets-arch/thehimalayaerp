@@ -99,8 +99,19 @@ export default function AuthGuard({ children }: AuthGuardProps) {
       })() : null);
 
       try {
-        const res = await fetch('/api/backend/auth/refresh', {
-          method: 'POST',
+        const savedRefresh =
+          typeof window !== 'undefined'
+            ? localStorage.getItem('himalaya_refresh_token')
+            : null;
+        const headers: Record<string, string> = {};
+        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
+        if (effectiveToken && !effectiveToken.startsWith('demo-token-')) {
+          headers['Authorization'] = `Bearer ${effectiveToken}`;
+        }
+
+        const res = await fetch('/api/backend/auth/session', {
+          method: 'GET',
+          headers,
           credentials: 'include',
           cache: 'no-store',
         });
@@ -108,11 +119,16 @@ export default function AuthGuard({ children }: AuthGuardProps) {
           const json = await res.json();
           const data = json?.data || json || {};
           const newToken = data.accessToken;
-          if (newToken && !newToken.startsWith('demo-token-')) {
+          if (data.authenticated && newToken && !newToken.startsWith('demo-token-')) {
+            if (data.refreshToken && typeof window !== 'undefined') {
+              try {
+                localStorage.setItem('himalaya_refresh_token', data.refreshToken);
+              } catch {}
+            }
             if (data.user && !effectiveUser) {
               const refreshedRole = getUserRoleName(data.user.role);
               const rawCode = typeof data.user.role === 'string' ? data.user.role : data.user.role?.code || refreshedRole;
-              useAuthStore.getState().login(refreshedRole, { ...data.user, role: refreshedRole, roleCode: rawCode }, newToken);
+              useAuthStore.getState().login(refreshedRole, { ...data.user, role: refreshedRole, roleCode: rawCode }, newToken, data.refreshToken || savedRefresh);
             } else {
               setAccessToken(newToken);
             }
@@ -158,16 +174,23 @@ export default function AuthGuard({ children }: AuthGuardProps) {
       const expMs = getJwtExpiryMs(currentToken);
       if (expMs !== null && expMs - Date.now() < SLIDE_WINDOW_MS) {
         try {
-          const res = await fetch('/api/backend/auth/refresh', {
-            method: 'POST',
+          const savedRefresh = localStorage.getItem('himalaya_refresh_token');
+          const headers: Record<string, string> = { Authorization: `Bearer ${currentToken}` };
+          if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
+          const res = await fetch('/api/backend/auth/session', {
+            method: 'GET',
+            headers,
             credentials: 'include',
             cache: 'no-store',
           });
           if (res.ok) {
             const json = await res.json();
-            const newToken = json?.data?.accessToken || json?.accessToken;
-            if (newToken && !newToken.startsWith('demo-token-')) {
-              setAccessToken(newToken);
+            const data = json?.data || json || {};
+            if (data.authenticated && data.accessToken && !data.accessToken.startsWith('demo-token-')) {
+              if (data.refreshToken) {
+                try { localStorage.setItem('himalaya_refresh_token', data.refreshToken); } catch {}
+              }
+              setAccessToken(data.accessToken);
             }
           }
         } catch {
@@ -180,20 +203,31 @@ export default function AuthGuard({ children }: AuthGuardProps) {
     return () => document.removeEventListener('visibilitychange', maybeSlideSession);
   }, [status, setAccessToken]);
 
-  // Listen to global 401 unauthorized event from legacy API interceptors — try silent refresh BEFORE logging out
+  // Listen to global 401 unauthorized event from legacy API interceptors — verify via /auth/session BEFORE logging out
   useEffect(() => {
     const handleUnauthorized = async () => {
       try {
-        const res = await fetch('/api/backend/auth/refresh', {
-          method: 'POST',
+        const savedRefresh = typeof window !== 'undefined' ? localStorage.getItem('himalaya_refresh_token') : null;
+        const currentToken = useAuthStore.getState().accessToken;
+        const headers: Record<string, string> = {};
+        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
+        if (currentToken && !currentToken.startsWith('demo-token-')) {
+          headers['Authorization'] = `Bearer ${currentToken}`;
+        }
+        const res = await fetch('/api/backend/auth/session', {
+          method: 'GET',
+          headers,
           credentials: 'include',
           cache: 'no-store',
         });
         if (res.ok) {
           const json = await res.json();
-          const newToken = json?.data?.accessToken || json?.accessToken;
-          if (newToken && !newToken.startsWith('demo-token-')) {
-            setAccessToken(newToken);
+          const data = json?.data || json || {};
+          if (data.authenticated && data.accessToken && !data.accessToken.startsWith('demo-token-')) {
+            if (data.refreshToken) {
+              try { localStorage.setItem('himalaya_refresh_token', data.refreshToken); } catch {}
+            }
+            setAccessToken(data.accessToken);
             return;
           }
         } else if (res.status >= 500) {

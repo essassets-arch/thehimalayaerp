@@ -82,53 +82,128 @@ export class AuthController {
 
     return {
       accessToken: result.accessToken,
+      refreshToken: result.refreshToken,
       user: result.user,
     };
   }
 
+  /**
+   * Non-throwing 30-day session check/restore endpoint.
+   * Always returns HTTP 200 ({ authenticated: true/false }) so /login never produces 401 console errors.
+   */
   @Public()
-  @UseGuards(JwtRefreshGuard)
-  @Throttle({ default: { limit: 15, ttl: 60000 } })
-  @Post('refresh')
-  async refreshTokens(
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Get('session')
+  async getSession(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
   ) {
     const reqWithMeta = req as Request & {
       cookies?: Record<string, string>;
-      user?: AuthenticatedUser;
     };
-    const refreshToken = reqWithMeta.cookies?.refreshToken;
-
-    if (!refreshToken) {
-      throw new UnauthorizedException('Refresh token missing from cookie');
-    }
+    const refreshToken =
+      reqWithMeta.cookies?.refreshToken ||
+      (req.headers['x-refresh-token'] as string) ||
+      undefined;
+    const authHeader = req.headers.authorization;
+    const accessToken =
+      (typeof authHeader === 'string'
+        ? authHeader.replace(/^Bearer\s+/i, '').trim()
+        : '') ||
+      reqWithMeta.cookies?.accessToken ||
+      reqWithMeta.cookies?.token ||
+      reqWithMeta.cookies?.himalaya_token ||
+      undefined;
 
     const userAgent =
       (req.headers['x-client-user-agent'] as string) ||
       (req.headers['user-agent'] as string) ||
       undefined;
     const ip = extractClientIp(req);
-    const userId = reqWithMeta.user?.sub || '';
 
-    const result = await this.authService.refreshTokens(
-      userId,
+    const session = await this.authService.restoreSessionIfValid({
       refreshToken,
-      ip,
+      accessToken,
+      ipAddress: ip,
       userAgent,
-    );
-
-    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
-    res.cookie('refreshToken', result.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      path: '/',
-      maxAge: thirtyDaysMs,
-      expires: new Date(Date.now() + thirtyDaysMs),
     });
 
-    return { accessToken: result.accessToken, user: result.user };
+    if (session.authenticated && session.refreshToken) {
+      const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+      res.cookie('refreshToken', session.refreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: thirtyDaysMs,
+        expires: new Date(Date.now() + thirtyDaysMs),
+      });
+    }
+
+    return session;
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 60, ttl: 60000 } })
+  @Post('refresh')
+  async refreshTokens(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+    @Body() body?: { refreshToken?: string },
+  ) {
+    const reqWithMeta = req as Request & {
+      cookies?: Record<string, string>;
+      user?: AuthenticatedUser;
+    };
+    const refreshToken =
+      reqWithMeta.cookies?.refreshToken ||
+      body?.refreshToken ||
+      (req.headers['x-refresh-token'] as string) ||
+      undefined;
+    const authHeader = req.headers.authorization;
+    const accessToken =
+      (typeof authHeader === 'string'
+        ? authHeader.replace(/^Bearer\s+/i, '').trim()
+        : '') ||
+      reqWithMeta.cookies?.accessToken ||
+      reqWithMeta.cookies?.token ||
+      reqWithMeta.cookies?.himalaya_token ||
+      undefined;
+
+    const userAgent =
+      (req.headers['x-client-user-agent'] as string) ||
+      (req.headers['user-agent'] as string) ||
+      undefined;
+    const ip = extractClientIp(req);
+
+    const restored = await this.authService.restoreSessionIfValid({
+      refreshToken,
+      accessToken,
+      ipAddress: ip,
+      userAgent,
+    });
+
+    if (!restored.authenticated || !restored.accessToken) {
+      throw new UnauthorizedException('Invalid or missing refresh token');
+    }
+
+    if (restored.refreshToken) {
+      const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
+      res.cookie('refreshToken', restored.refreshToken, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        path: '/',
+        maxAge: thirtyDaysMs,
+        expires: new Date(Date.now() + thirtyDaysMs),
+      });
+    }
+
+    return {
+      accessToken: restored.accessToken,
+      ...(restored.refreshToken ? { refreshToken: restored.refreshToken } : {}),
+      user: restored.user,
+    };
   }
 
   @Public()
@@ -138,7 +213,10 @@ export class AuthController {
       cookies?: Record<string, string>;
       user?: AuthenticatedUser;
     };
-    const refreshToken = reqWithMeta.cookies?.refreshToken;
+    const refreshToken =
+      reqWithMeta.cookies?.refreshToken ||
+      (req.headers['x-refresh-token'] as string) ||
+      undefined;
     const authHeader = req.headers.authorization;
     const accessToken =
       (typeof authHeader === 'string'

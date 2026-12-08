@@ -13,7 +13,7 @@ interface AuthState {
   role: UserRole;
   isAuthenticated: boolean;
   accessToken: string | null;
-  login: (role: UserRole, user: AuthUser, accessToken: string) => void;
+  login: (role: UserRole, user: AuthUser, accessToken: string, refreshToken?: string | null) => void;
   setAccessToken: (token: string | null) => void;
   logout: () => void;
 }
@@ -104,7 +104,7 @@ export const useAuthStore = create<AuthState>()(
       role: initialState.role,
       isAuthenticated: initialState.isAuthenticated,
       accessToken: initialState.accessToken,
-      login: (role, user, accessToken) => {
+      login: (role, user, accessToken, refreshToken) => {
         if (typeof window !== 'undefined') {
           try {
             // Clear stale client-side department caches from any previous session on this browser
@@ -120,6 +120,9 @@ export const useAuthStore = create<AuthState>()(
             localStorage.setItem('token', accessToken);
             localStorage.setItem('himalaya_token', accessToken);
             localStorage.setItem('erpUser', JSON.stringify(user));
+            if (refreshToken) {
+              localStorage.setItem('himalaya_refresh_token', refreshToken);
+            }
 
             // Sync 30-day persistent cookies for server/middleware/proxy route accessibility
             const maxAge = 30 * 24 * 60 * 60; // 30 days
@@ -185,6 +188,7 @@ export const useAuthStore = create<AuthState>()(
             sessionStorage.clear();
             localStorage.removeItem('token');
             localStorage.removeItem('himalaya_token');
+            localStorage.removeItem('himalaya_refresh_token');
             localStorage.removeItem('erpUser');
             localStorage.removeItem('auth-storage');
             localStorage.removeItem('sales-store');

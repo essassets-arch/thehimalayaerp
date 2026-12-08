@@ -91,6 +91,7 @@ async function performBackendFetch<T = unknown>(
   }
 
   // If 401 — check whether the session was explicitly revoked before attempting silent refresh
+  let sessionConfirmedValid = false;
   if (res.status === 401) {
     let forceRevoked = false;
     let revokedMsg = '';
@@ -119,6 +120,7 @@ async function performBackendFetch<T = unknown>(
     } else {
       const refreshStatus = await tryRefreshTokenDetailed();
       if (refreshStatus === 'refreshed') {
+        sessionConfirmedValid = true;
         const retryHeaders = getAuthHeaders(opts);
         const retryOpts: RequestInit = { method, headers: retryHeaders, cache: 'no-store', credentials: 'include' };
         if (opts.body !== undefined && method !== 'GET') {
@@ -134,8 +136,9 @@ async function performBackendFetch<T = unknown>(
     }
   }
 
-  // Only force logout if the server explicitly rejected both the request AND the refresh token with 401
-  if (res.status === 401) {
+  // Only force logout if BOTH the request AND the 30-day session refresh explicitly failed with 401.
+  // If session refresh JUST succeeded, a 401 on a specific endpoint is a scoping/endpoint error — never auto-logout!
+  if (res.status === 401 && !sessionConfirmedValid) {
     readCache.clear();
     pendingReads.clear();
     useAuthStore.getState().logout?.();
@@ -267,25 +270,43 @@ async function tryRefreshTokenDetailed(): Promise<RefreshOutcome> {
 
   refreshingPromise = (async (): Promise<RefreshOutcome> => {
     try {
-      const res = await fetch('/api/backend/auth/refresh', {
-        method: 'POST',
+      const savedRefresh =
+        typeof window !== 'undefined'
+          ? window.localStorage.getItem('himalaya_refresh_token')
+          : null;
+      const headers: Record<string, string> = {};
+      if (savedRefresh) {
+        headers['x-refresh-token'] = savedRefresh;
+      }
+      if (current && !current.startsWith('demo-token-')) {
+        headers['Authorization'] = `Bearer ${current}`;
+      }
+
+      const res = await fetch('/api/backend/auth/session', {
+        method: 'GET',
+        headers,
         credentials: 'include',
         cache: 'no-store',
       });
       if (res.ok) {
         const json = await res.json();
         const data = json?.data || json || {};
-        const newToken = data.accessToken;
-        if (newToken) {
+        if (data.authenticated && data.accessToken) {
           const authState = useAuthStore.getState();
+          if (data.refreshToken && typeof window !== 'undefined') {
+            try {
+              window.localStorage.setItem('himalaya_refresh_token', data.refreshToken);
+            } catch {}
+          }
           if (data.user && !authState.user) {
             const rawRole = typeof data.user.role === 'string' ? data.user.role : data.user.role?.code || '';
-            authState.login(rawRole, { ...data.user, roleCode: rawRole }, newToken);
+            authState.login(rawRole, { ...data.user, roleCode: rawRole }, data.accessToken, data.refreshToken);
           } else {
-            authState.setAccessToken(newToken);
+            authState.setAccessToken(data.accessToken);
           }
           return 'refreshed';
         }
+        return 'unauthorized';
       }
       if (res.status === 401 || res.status === 403) {
         return 'unauthorized';

@@ -311,10 +311,16 @@ export class AuthService {
       });
     }
 
-    // Keep the SAME session ID and slide its expiry forward by 30 days instead of revoking it.
-    // This prevents concurrent browser tabs or in-flight requests from receiving SESSION_REVOKED
-    // during a silent token refresh, while preserving instant admin manual revocation.
+    // Keep the SAME session ID and slide its expiry forward by 30 days.
+    // Reuse the existing refreshToken & tokenHash if > 7 days remain so concurrent browser tabs
+    // or React StrictMode double-fetches NEVER race and invalidate each other with SESSION_REVOKED.
     const sessionId = matchedSession.id;
+    const decodedExisting = this.jwtService.decode<JwtPayload>(refreshToken);
+    const existingExpMs = decodedExisting?.exp ? decodedExisting.exp * 1000 : 0;
+    const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+    const shouldRotateRefresh = !existingExpMs || existingExpMs - Date.now() < SEVEN_DAYS_MS;
+
     const tokens = await this.getTokens(
       user.id,
       user.email,
@@ -323,17 +329,23 @@ export class AuthService {
       sessionId,
     );
 
-    const rounds = this.configService.get<number>('bcryptRounds') || 12;
-    const nextTokenHash = await hashAsync(tokens.refreshToken, rounds);
-    const decoded = this.jwtService.decode<JwtPayload>(tokens.refreshToken);
-    const nextExpMs = decoded?.exp
-      ? decoded.exp * 1000
-      : Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const finalRefreshToken = shouldRotateRefresh ? tokens.refreshToken : refreshToken;
+    let nextTokenHash: string | undefined;
+    if (shouldRotateRefresh) {
+      const rounds = this.configService.get<number>('bcryptRounds') || 12;
+      nextTokenHash = await hashAsync(finalRefreshToken, rounds);
+    }
+
+    const finalDecoded = this.jwtService.decode<JwtPayload>(finalRefreshToken);
+    const nextExpMs = Math.max(
+      finalDecoded?.exp ? finalDecoded.exp * 1000 : 0,
+      Date.now() + THIRTY_DAYS_MS,
+    );
 
     await this.prisma.refreshSession.update({
       where: { id: sessionId },
       data: {
-        tokenHash: nextTokenHash,
+        ...(nextTokenHash ? { tokenHash: nextTokenHash } : {}),
         expiresAt: new Date(nextExpMs),
         ...(ipAddress ? { ipAddress } : {}),
         ...(userAgent ? { userAgent } : {}),
@@ -342,7 +354,8 @@ export class AuthService {
     this.sessionSecurity?.recordSessionActive(sessionId);
 
     return {
-      ...tokens,
+      accessToken: tokens.accessToken,
+      refreshToken: finalRefreshToken,
       user: {
         id: user.id,
         email: user.email,
@@ -351,6 +364,91 @@ export class AuthService {
         companyId: user.companyId,
       },
     };
+  }
+
+  /**
+   * Non-throwing 30-day session probe for /login and AuthGuard.
+   * Returns { authenticated: false } instead of throwing 401 when no session exists,
+   * eliminating noisy 401 console errors on /login while seamlessly restoring saved sessions.
+   */
+  async restoreSessionIfValid(params: {
+    refreshToken?: string;
+    accessToken?: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<{
+    authenticated: boolean;
+    accessToken?: string;
+    refreshToken?: string;
+    user?: {
+      id: string;
+      email: string;
+      name: string;
+      role: string;
+      companyId: string;
+    };
+  }> {
+    const refreshSecret =
+      this.configService.get<string>('jwt.refreshSecret') || 'secret';
+    const accessSecret =
+      this.configService.get<string>('jwt.accessSecret') || 'secret';
+
+    // 1. Prefer refresh token (cookie or fallback header/body)
+    if (params.refreshToken) {
+      try {
+        const verified = await this.jwtService.verifyAsync<JwtPayload>(
+          params.refreshToken,
+          { secret: refreshSecret },
+        );
+        if (verified?.sub) {
+          const refreshed = await this.refreshTokens(
+            verified.sub,
+            params.refreshToken,
+            params.ipAddress,
+            params.userAgent,
+          );
+          return {
+            authenticated: true,
+            accessToken: refreshed.accessToken,
+            refreshToken: refreshed.refreshToken,
+            user: refreshed.user,
+          };
+        }
+      } catch {
+        // Fall through to access token check
+      }
+    }
+
+    // 2. Fallback: valid non-revoked 30-day accessToken (e.g. if browser/proxy stripped httpOnly cookie)
+    if (params.accessToken) {
+      try {
+        const verified = await this.jwtService.verifyAsync<JwtPayload>(
+          params.accessToken,
+          { secret: accessSecret },
+        );
+        if (verified?.sub) {
+          await this.sessionSecurity?.validateAccessSession(verified);
+          const user = await this.usersService.findById(verified.sub);
+          if (user && user.isActive) {
+            return {
+              authenticated: true,
+              accessToken: params.accessToken,
+              user: {
+                id: user.id,
+                email: user.email,
+                name: user.name,
+                role: user.role.code,
+                companyId: user.companyId,
+              },
+            };
+          }
+        }
+      } catch {
+        // Not authenticated
+      }
+    }
+
+    return { authenticated: false };
   }
 
   async getTokens(

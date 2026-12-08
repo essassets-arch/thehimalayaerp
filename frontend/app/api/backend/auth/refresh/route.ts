@@ -14,10 +14,18 @@ export async function POST(request: Request) {
       'Content-Type': 'application/json',
     };
 
-    // Forward client IP, User-Agent, and Cookie header to NestJS
+    // Forward client IP, User-Agent, Cookie, Authorization, and x-refresh-token header to NestJS
     const incomingCookie = request.headers.get('Cookie');
     if (incomingCookie) {
       headers['Cookie'] = incomingCookie;
+    }
+    const authHeader = request.headers.get('authorization');
+    if (authHeader) {
+      headers['Authorization'] = authHeader;
+    }
+    const xRefresh = request.headers.get('x-refresh-token');
+    if (xRefresh) {
+      headers['x-refresh-token'] = xRefresh;
     }
     const forwardedFor = request.headers.get('x-forwarded-for');
     const realIp = request.headers.get('x-real-ip');
@@ -29,9 +37,12 @@ export async function POST(request: Request) {
       headers['x-client-user-agent'] = clientUa;
     }
 
+    const rawBody = await request.text().catch(() => '');
     const res = await fetch(`${BACKEND_API_URL}/auth/refresh`, {
       method: 'POST',
       headers,
+      ...(rawBody ? { body: rawBody } : {}),
+      cache: 'no-store',
       signal: controller.signal,
     });
 
@@ -41,19 +52,43 @@ export async function POST(request: Request) {
     
     const nextResponse = NextResponse.json(json, { status: res.status });
 
-    // Forward the new Set-Cookie header from NestJS back to the browser, ensuring Path=/
-    const setCookieHeader = res.headers.get('Set-Cookie');
-    if (setCookieHeader) {
-      const normalizedCookie = setCookieHeader.replace(/Path=\/auth\/refresh/gi, 'Path=/');
-      nextResponse.headers.set('Set-Cookie', normalizedCookie);
+    const proto = request.headers.get('x-forwarded-proto') || (request.url.startsWith('https://') ? 'https' : 'http');
+    const isSecure = process.env.NODE_ENV === 'production' && proto === 'https';
+
+    const data = json?.data || json || {};
+    const newToken = data.accessToken;
+    let newRefreshToken: string | undefined = data.refreshToken;
+    if (!newRefreshToken) {
+      const setCookies = res.headers.getSetCookie
+        ? res.headers.getSetCookie()
+        : [res.headers.get('Set-Cookie')].filter(Boolean) as string[];
+      for (const sc of setCookies) {
+        const m = sc.match(/(?:^|;\s*)refreshToken=([^;]+)/);
+        if (m?.[1]) {
+          newRefreshToken = decodeURIComponent(m[1]);
+          break;
+        }
+      }
     }
 
-    const newToken = json?.data?.accessToken || json?.accessToken;
-    if (res.ok && newToken) {
+    if (res.ok) {
       const maxAge = 30 * 24 * 60 * 60; // 30 days
-      nextResponse.cookies.set('accessToken', newToken, { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
-      nextResponse.cookies.set('token', newToken, { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
-      nextResponse.cookies.set('himalaya_token', newToken, { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
+      const expires = new Date(Date.now() + maxAge * 1000);
+      if (newRefreshToken) {
+        nextResponse.cookies.set('refreshToken', newRefreshToken, {
+          path: '/',
+          httpOnly: true,
+          secure: isSecure,
+          sameSite: 'lax',
+          maxAge,
+          expires,
+        });
+      }
+      if (newToken) {
+        nextResponse.cookies.set('accessToken', newToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+        nextResponse.cookies.set('token', newToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+        nextResponse.cookies.set('himalaya_token', newToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+      }
     }
 
     return nextResponse;

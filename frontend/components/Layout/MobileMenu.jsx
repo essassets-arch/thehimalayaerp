@@ -55,13 +55,13 @@ export const MobileMenu = ({ isSuperAdmin = false }) => {
   const handleLogout = async () => {
     setIsOpen(false);
     try {
-      await fetch('/api/backend/auth/logout', { method: 'POST' });
+      await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' });
     } catch { /* best effort */ }
     logout();
     if (typeof window !== 'undefined') {
-      window.location.href = '/login';
+      window.location.href = '/login?reason=logged_out';
     } else {
-      navigate.push('/login');
+      navigate.push('/login?reason=logged_out');
     }
   };
 

@@ -96,6 +96,7 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
       requestId: request.headers.get('x-request-id') || undefined,
       headers: {
         ...(request.headers.get('cookie') ? { cookie: request.headers.get('cookie')! } : {}),
+        ...(request.headers.get('x-refresh-token') ? { 'x-refresh-token': request.headers.get('x-refresh-token')! } : {}),
         ...(isSuperAdminRole && request.headers.get('x-company-id') ? { 'x-company-id': request.headers.get('x-company-id')! } : {}),
         ...(request.headers.get('x-forwarded-for') ? { 'x-forwarded-for': request.headers.get('x-forwarded-for')! } : {}),
         ...(request.headers.get('x-real-ip') ? { 'x-real-ip': request.headers.get('x-real-ip')! } : {}),

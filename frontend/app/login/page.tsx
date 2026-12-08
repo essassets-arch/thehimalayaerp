@@ -189,22 +189,35 @@ export default function LoginPage() {
         return;
       }
 
-      // Attempt silent 30-day session restore from httpOnly refreshToken cookie before showing login form
+      // Non-throwing 30-day session restore check via GET /auth/session (always HTTP 200 — zero 401 console errors)
       try {
-        const refreshRes = await fetch('/api/backend/auth/refresh', {
-          method: 'POST',
+        const savedRefresh = typeof window !== 'undefined' ? localStorage.getItem('himalaya_refresh_token') : null;
+        const headers: Record<string, string> = {};
+        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
+        if (effectiveToken && !effectiveToken.startsWith('demo-token-')) {
+          headers['Authorization'] = `Bearer ${effectiveToken}`;
+        }
+
+        const sessionRes = await fetch('/api/backend/auth/session', {
+          method: 'GET',
+          headers,
           credentials: 'include',
           cache: 'no-store',
         });
-        if (refreshRes.ok) {
-          const json = await refreshRes.json().catch(() => null);
+        if (sessionRes.ok) {
+          const json = await sessionRes.json().catch(() => null);
           const data = json?.data || json || {};
           const restoredToken = data.accessToken;
           const restoredUser = data.user || effectiveUser;
-          if (restoredToken && !restoredToken.startsWith('demo-token-') && restoredUser) {
+          if (data.authenticated && restoredToken && !restoredToken.startsWith('demo-token-') && restoredUser) {
             const rawRoleCode = extractRoleString(restoredUser.roleCode || restoredUser.role);
             const friendlyRole = toFriendlyRole(rawRoleCode, restoredUser.email);
-            login(friendlyRole, { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode }, restoredToken);
+            login(
+              friendlyRole,
+              { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode },
+              restoredToken,
+              data.refreshToken || savedRefresh,
+            );
             if (!cancelled) {
               router.replace(getDefaultPath(rawRoleCode || friendlyRole));
             }
@@ -259,7 +272,12 @@ export default function LoginPage() {
 
       const rawRoleCode = extractRoleString(receivedUser.role);
       const friendlyRole = toFriendlyRole(rawRoleCode, receivedUser.email);
-      login(friendlyRole, { ...receivedUser, role: friendlyRole, roleCode: rawRoleCode }, receivedToken);
+      login(
+        friendlyRole,
+        { ...receivedUser, role: friendlyRole, roleCode: rawRoleCode },
+        receivedToken,
+        data.refreshToken || null,
+      );
 
       const redirectPath = getDefaultPath(rawRoleCode || friendlyRole);
       window.location.href = redirectPath;

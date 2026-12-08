@@ -71,25 +71,51 @@ export async function POST(request: NextRequest) {
       status: response.status,
     });
 
-    // Forward the Set-Cookie header from NestJS back to the browser, ensuring Path=/
-    const setCookieHeader = response.headers.get('Set-Cookie');
-    if (setCookieHeader) {
-      const normalizedCookie = setCookieHeader.replace(/Path=\/auth\/refresh/gi, 'Path=/');
-      nextResponse.headers.set('Set-Cookie', normalizedCookie);
-    }
+    const proto = request.headers.get('x-forwarded-proto') || (request.url.startsWith('https://') ? 'https' : 'http');
+    const isSecure = process.env.NODE_ENV === 'production' && proto === 'https';
 
     if (response.ok && typeof responseBody === 'object' && responseBody !== null) {
       const data = (responseBody as any).data || responseBody;
       const accessToken = data.accessToken;
+      let refreshToken: string | undefined = data.refreshToken;
       const user = data.user;
+
+      // Fallback: extract refreshToken from upstream Set-Cookie if not in JSON body
+      if (!refreshToken) {
+        const setCookies = response.headers.getSetCookie
+          ? response.headers.getSetCookie()
+          : [response.headers.get('Set-Cookie')].filter(Boolean) as string[];
+        for (const sc of setCookies) {
+          const m = sc.match(/(?:^|;\s*)refreshToken=([^;]+)/);
+          if (m?.[1]) {
+            refreshToken = decodeURIComponent(m[1]);
+            break;
+          }
+        }
+      }
+
+      const maxAge = 30 * 24 * 60 * 60; // 30 days
+      const expires = new Date(Date.now() + maxAge * 1000);
+
+      // Set ALL cookies through NextResponse.cookies so none overwrite each other
+      if (refreshToken) {
+        nextResponse.cookies.set('refreshToken', refreshToken, {
+          path: '/',
+          httpOnly: true,
+          secure: isSecure,
+          sameSite: 'lax',
+          maxAge,
+          expires,
+        });
+      }
+
       if (accessToken) {
-        const maxAge = 30 * 24 * 60 * 60; // 30 days
-        nextResponse.cookies.set('accessToken', accessToken, { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
-        nextResponse.cookies.set('token', accessToken, { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
-        nextResponse.cookies.set('himalaya_token', accessToken, { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
+        nextResponse.cookies.set('accessToken', accessToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+        nextResponse.cookies.set('token', accessToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+        nextResponse.cookies.set('himalaya_token', accessToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
         if (user?.role) {
           const roleStr = typeof user.role === 'object' ? user.role?.code || user.role?.role || user.role?.name || '' : String(user.role);
-          nextResponse.cookies.set('role', encodeURIComponent(roleStr), { path: '/', httpOnly: false, sameSite: 'lax', maxAge });
+          nextResponse.cookies.set('role', encodeURIComponent(roleStr), { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
         }
       }
     }

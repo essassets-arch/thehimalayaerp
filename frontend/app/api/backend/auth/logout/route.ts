@@ -22,6 +22,10 @@ export async function POST(request: Request) {
     if (authHeader) {
       headers['Authorization'] = authHeader;
     }
+    const xRefresh = request.headers.get('x-refresh-token');
+    if (xRefresh) {
+      headers['x-refresh-token'] = xRefresh;
+    }
     const forwardedFor = request.headers.get('x-forwarded-for');
     const realIp = request.headers.get('x-real-ip');
     const clientUa = request.headers.get('user-agent');
