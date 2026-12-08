@@ -640,11 +640,11 @@ export default function MandatoryPermissionsModal({ onAllGranted }: MandatoryPer
   const handleLogout = async () => {
     setIsLoggingOut(true);
     try {
-      await fetch('/api/backend/auth/logout', { method: 'POST' }).catch(() => {});
+      await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
     } catch {}
     logout();
     if (typeof window !== 'undefined') {
-      window.location.href = '/login';
+      window.location.href = '/login?reason=logged_out';
     }
   };
 

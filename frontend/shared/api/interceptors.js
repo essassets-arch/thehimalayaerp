@@ -109,10 +109,10 @@ export const responseInterceptor = async (res, options = {}) => {
   }
 
   if (status === 401) {
-    // Triggers refresh token flow or clean redirect
-    sessionStorage.removeItem('himalaya_token');
-    sessionStorage.removeItem('token');
-    window.dispatchEvent(new Event('auth:unauthorized'));
+    // Notify AuthGuard to attempt silent 30-day refresh before logging out
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('auth:unauthorized'));
+    }
     throw new AuthenticationError(errMsg);
   }
 

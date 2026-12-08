@@ -4,42 +4,49 @@ import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 
-function getDefaultPath(role: string): string {
+function getDefaultPath(role: any): string {
+  const roleStr = typeof role === 'object' ? String(role?.code || role?.role || role?.name || '') : String(role || '');
+  const normalizedKey = roleStr.trim().toUpperCase().replace(/[\s-]+/g, '_');
   const map: Record<string, string> = {
-    'Sales': '/sales/dashboard',
-    'Sales Admin': '/sales/dashboard',
-    'Sales Executive': '/sales/dashboard',
-    'Sales Manager': '/sales/dashboard',
-    'SuperSales': '/supersales/dashboard',
-    'SuperSales 1': '/supersales/dashboard',
-    'SuperSales 2': '/supersales/dashboard',
+    'SALES': '/sales/dashboard',
+    'SALES_ADMIN': '/sales/dashboard',
+    'SALES_EXECUTIVE': '/sales/dashboard',
+    'SALES_MANAGER': '/sales/dashboard',
+    'SALES_INTERN': '/sales/dashboard',
+    'SUPERSALES': '/supersales/dashboard',
+    'SUPERSALES_1': '/supersales/dashboard',
+    'SUPERSALES_2': '/supersales/dashboard',
     'SUPER_SALES': '/supersales/dashboard',
-    'Plant Head': '/plant-head/dashboard',
-    'Production': '/production/dashboard',
-    'Production Planner': '/production/dashboard',
-    'Production Operator': '/production/dashboard',
-    'Store': '/store/dashboard',
-    'Store Manager': '/store/dashboard',
+    'PLANT_HEAD': '/plant-head/dashboard',
+    'PRODUCTION': '/production/dashboard',
+    'PRODUCTION_PLANNER': '/production/dashboard',
+    'PRODUCTION_OPERATOR': '/production/dashboard',
+    'PRODUCTION_MANAGER': '/production/dashboard',
+    'STORE': '/store/dashboard',
+    'STORE_MANAGER': '/store/dashboard',
+    'STORE_EXECUTIVE': '/store/dashboard',
     'QC': '/qc/dashboard',
-    'QC Inspector': '/qc/dashboard',
-    'Dispatch': '/dispatch/dashboard',
-    'Dispatch 1': '/dispatch/dashboard',
-    'Dispatch Executive': '/dispatch/dashboard',
+    'QC_INSPECTOR': '/qc/dashboard',
+    'QC_MANAGER': '/qc/dashboard',
+    'DISPATCH': '/dispatch/dashboard',
+    'DISPATCH_1': '/dispatch/dashboard',
     'DISPATCH_EXECUTIVE': '/dispatch/dashboard',
-    'Dispatch 2': '/dispatch-2/dashboard',
     'DISPATCH_2': '/dispatch-2/dashboard',
-    'Finance': '/finance/dashboard',
-    'Finance Executive': '/finance-executive/dashboard',
-    'Finance Manager': '/finance/dashboard',
+    'DISPATCH2': '/dispatch-2/dashboard',
+    'FINANCE': '/finance/dashboard',
+    'FINANCE_EXECUTIVE': '/finance-executive/dashboard',
+    'FINANCE_MANAGER': '/finance/dashboard',
+    'FINANCE_LEAD': '/finance/dashboard',
     'HR': '/hr/dashboard',
-    'Back Office': '/back-office/appl-ar',
-    'BACK_OFFICE': '/back-office/appl-ar',
-    'back-office': '/back-office/appl-ar',
-    'Admin': '/super-admin/dashboard',
-    'Super Admin': '/super-admin/dashboard',
+    'HR_MANAGER': '/hr/dashboard',
+    'HR_EXECUTIVE': '/hr/dashboard',
+    'BACK_OFFICE': '/back-office',
+    'DATA_ANALYST': '/back-office',
+    'ADMIN': '/admin/dashboard',
     'SUPER_ADMIN': '/super-admin/dashboard',
+    'EMPLOYEE': '/employee/payslips',
   };
-  return map[role] || '/sales/dashboard';
+  return map[normalizedKey] || '/sales/dashboard';
 }
 
 export default function Home() {

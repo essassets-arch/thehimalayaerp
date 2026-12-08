@@ -67,7 +67,7 @@ async function performBackendFetch<T = unknown>(
   headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
   headers['Pragma'] = 'no-cache';
 
-  const fetchOpts: RequestInit = { method, headers, cache: 'no-store' };
+  const fetchOpts: RequestInit = { method, headers, cache: 'no-store', credentials: 'include' };
   if (opts.body !== undefined && method !== 'GET') {
     fetchOpts.body =
       opts.body instanceof FormData
@@ -117,19 +117,24 @@ async function performBackendFetch<T = unknown>(
         window.location.href = query;
       }
     } else {
-      const refreshed = await tryRefreshToken();
-      if (refreshed) {
+      const refreshStatus = await tryRefreshTokenDetailed();
+      if (refreshStatus === 'refreshed') {
         const retryHeaders = getAuthHeaders(opts);
-        const retryOpts: RequestInit = { method, headers: retryHeaders };
+        const retryOpts: RequestInit = { method, headers: retryHeaders, cache: 'no-store', credentials: 'include' };
         if (opts.body !== undefined && method !== 'GET') {
           retryOpts.body = opts.body instanceof FormData ? opts.body : JSON.stringify(opts.body);
         }
         res = await fetch(targetUrl, retryOpts);
+      } else if (refreshStatus === 'transient_error') {
+        // Never wipe a saved 30-day login during a brief server restart or network blip
+        const err = new Error('Temporary connection interruption. Please retry in a moment.') as Error & { status?: number };
+        err.status = 503;
+        throw err;
       }
     }
   }
 
-  // If still 401, force logout by clearing token, wiping cache & redirecting to login
+  // Only force logout if the server explicitly rejected both the request AND the refresh token with 401
   if (res.status === 401) {
     readCache.clear();
     pendingReads.clear();
@@ -247,36 +252,55 @@ export async function ensureAccessToken(): Promise<string | null> {
   return (await tryRefreshToken()) ? useAuthStore.getState().accessToken : null;
 }
 
-let refreshingPromise: Promise<boolean> | null = null;
+type RefreshOutcome = 'refreshed' | 'unauthorized' | 'transient_error';
+let refreshingPromise: Promise<RefreshOutcome> | null = null;
 
-async function tryRefreshToken(): Promise<boolean> {
+async function tryRefreshTokenDetailed(): Promise<RefreshOutcome> {
   const current = useAuthStore.getState().accessToken;
   if (current?.startsWith('demo-token-')) {
-    return false;
+    return 'unauthorized';
   }
 
   if (refreshingPromise) {
     return refreshingPromise;
   }
 
-  refreshingPromise = (async () => {
+  refreshingPromise = (async (): Promise<RefreshOutcome> => {
     try {
-      const res = await fetch('/api/backend/auth/refresh', { method: 'POST' });
+      const res = await fetch('/api/backend/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+      });
       if (res.ok) {
         const json = await res.json();
-        const newToken = json?.data?.accessToken || json?.accessToken;
+        const data = json?.data || json || {};
+        const newToken = data.accessToken;
         if (newToken) {
-          useAuthStore.getState().setAccessToken(newToken);
-          return true;
+          const authState = useAuthStore.getState();
+          if (data.user && !authState.user) {
+            const rawRole = typeof data.user.role === 'string' ? data.user.role : data.user.role?.code || '';
+            authState.login(rawRole, { ...data.user, roleCode: rawRole }, newToken);
+          } else {
+            authState.setAccessToken(newToken);
+          }
+          return 'refreshed';
         }
       }
+      if (res.status === 401 || res.status === 403) {
+        return 'unauthorized';
+      }
+      return 'transient_error';
     } catch {
-      // Silently fail
+      return 'transient_error';
     } finally {
       refreshingPromise = null;
     }
-    return false;
   })();
 
   return refreshingPromise;
+}
+
+async function tryRefreshToken(): Promise<boolean> {
+  return (await tryRefreshTokenDetailed()) === 'refreshed';
 }

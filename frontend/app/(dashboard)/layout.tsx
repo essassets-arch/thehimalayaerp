@@ -154,13 +154,13 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           onNavigate={async (id: string) => {
             if (id === 'Logout') {
               try {
-                await fetch('/api/backend/auth/logout', { method: 'POST' });
+                await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' });
               } catch { /* best effort */ }
               useAuthStore.getState().logout();
               if (typeof window !== 'undefined') {
-                window.location.href = '/login';
+                window.location.href = '/login?reason=logged_out';
               } else {
-                router.push('/login');
+                router.push('/login?reason=logged_out');
               }
             }
           }}

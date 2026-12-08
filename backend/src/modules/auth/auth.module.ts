@@ -19,7 +19,7 @@ import { JwtRefreshStrategy } from './strategies/jwt-refresh.strategy';
         const secret =
           configService.get<string>('jwt.accessSecret') || 'secret';
         const expiresIn = (configService.get<string>('jwt.accessExpiresIn') ||
-          '15m') as unknown as number;
+          '30d') as unknown as number;
         return {
           secret,
           signOptions: {

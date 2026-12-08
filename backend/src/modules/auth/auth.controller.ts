@@ -70,12 +70,14 @@ export class AuthController {
     // Correct arg order: (loginDto, ipAddress, userAgent)
     const result = await this.authService.login(loginDto, ip, userAgent);
 
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
     res.cookie('refreshToken', result.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 30 * 24 * 60 * 60 * 1000,
+      maxAge: thirtyDaysMs,
+      expires: new Date(Date.now() + thirtyDaysMs),
     });
 
     return {
@@ -116,15 +118,17 @@ export class AuthController {
       userAgent,
     );
 
+    const thirtyDaysMs = 30 * 24 * 60 * 60 * 1000;
     res.cookie('refreshToken', result.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       path: '/',
-      maxAge: 30 * 24 * 60 * 60 * 1000,
+      maxAge: thirtyDaysMs,
+      expires: new Date(Date.now() + thirtyDaysMs),
     });
 
-    return { accessToken: result.accessToken };
+    return { accessToken: result.accessToken, user: result.user };
   }
 
   @Public()
@@ -154,10 +158,14 @@ export class AuthController {
 
     res.clearCookie('refreshToken', {
       httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
       path: '/',
     });
     res.clearCookie('refreshToken', {
       httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
       path: '/auth/refresh',
     });
 

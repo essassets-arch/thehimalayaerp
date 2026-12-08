@@ -40,20 +40,24 @@ const ROUTE_ROLE_MAP: Record<string, string[]> = {
   'employee':       ['HR', 'HR_MANAGER', 'HR_EXECUTIVE', 'Super Admin', 'Admin', 'SUPER_ADMIN', 'ADMIN', 'Employee', 'EMPLOYEE'],
 };
 
-function isJwtExpired(token: string | null | undefined): boolean {
-  if (!token || typeof token !== 'string') return true;
+function getJwtExpiryMs(token: string | null | undefined): number | null {
+  if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
-  if (parts.length !== 3) return false;
+  if (parts.length !== 3) return null;
   try {
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const payload = JSON.parse(atob(base64));
-    if (typeof payload?.exp === 'number') {
-      return payload.exp * 1000 <= Date.now() + 5000;
-    }
-    return false;
+    return typeof payload?.exp === 'number' ? payload.exp * 1000 : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token || typeof token !== 'string') return true;
+  const expMs = getJwtExpiryMs(token);
+  if (expMs === null) return false;
+  return expMs <= Date.now() + 5000;
 }
 
 interface AuthGuardProps {
@@ -86,7 +90,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         return;
       }
 
-      // Case 2: User was persisted but no token (e.g., page refresh) — try silent refresh
+      // Case 2: Token missing or expired — always attempt silent refresh via 30-day httpOnly refreshToken cookie
       const effectiveUser = user || (typeof window !== 'undefined' ? (() => {
         try {
           const raw = localStorage.getItem('erpUser') || sessionStorage.getItem('erpUser');
@@ -94,24 +98,41 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         } catch { return null; }
       })() : null);
 
-      if (effectiveUser) {
-        try {
-          const res = await fetch('/api/backend/auth/refresh', { method: 'POST' });
-          if (res.ok) {
-            const json = await res.json();
-            const newToken = json?.data?.accessToken || json?.accessToken;
-            if (newToken && !newToken.startsWith('demo-token-')) {
+      try {
+        const res = await fetch('/api/backend/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const data = json?.data || json || {};
+          const newToken = data.accessToken;
+          if (newToken && !newToken.startsWith('demo-token-')) {
+            if (data.user && !effectiveUser) {
+              const refreshedRole = getUserRoleName(data.user.role);
+              const rawCode = typeof data.user.role === 'string' ? data.user.role : data.user.role?.code || refreshedRole;
+              useAuthStore.getState().login(refreshedRole, { ...data.user, role: refreshedRole, roleCode: rawCode }, newToken);
+            } else {
               setAccessToken(newToken);
-              if (!cancelled) setStatus('allowed');
-              return;
             }
+            if (!cancelled) setStatus('allowed');
+            return;
           }
-        } catch {
-          // Network error — fall through to redirect
+        } else if (res.status >= 500 && effectiveUser && effectiveToken) {
+          // Transient backend restart — keep saved 30-day session intact instead of auto-logging out
+          if (!cancelled) setStatus('allowed');
+          return;
+        }
+      } catch {
+        // Network blip when user already has a saved session — keep session intact
+        if (effectiveUser && effectiveToken && !isJwtExpired(effectiveToken)) {
+          if (!cancelled) setStatus('allowed');
+          return;
         }
       }
 
-      // Case 3: No valid JWT token, no refresh → force redirect to login
+      // Case 3: No valid JWT token and refresh explicitly unavailable → redirect to login
       logout();
       if (!cancelled) setStatus('denied');
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
@@ -125,9 +146,65 @@ export default function AuthGuard({ children }: AuthGuardProps) {
     return () => { cancelled = true; };
   }, [accessToken, user]);
 
-  // Listen to global 401 unauthorized event from API interceptors
+  // Keep 30-day saved login rolling silently whenever user returns to an open tab
   useEffect(() => {
-    const handleUnauthorized = () => {
+    if (status !== 'allowed') return;
+    const SLIDE_WINDOW_MS = 5 * 24 * 60 * 60 * 1000; // Refresh silently when < 5 days remain on 30d token
+
+    const maybeSlideSession = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const currentToken = useAuthStore.getState().accessToken;
+      if (!currentToken || currentToken.startsWith('demo-token-')) return;
+      const expMs = getJwtExpiryMs(currentToken);
+      if (expMs !== null && expMs - Date.now() < SLIDE_WINDOW_MS) {
+        try {
+          const res = await fetch('/api/backend/auth/refresh', {
+            method: 'POST',
+            credentials: 'include',
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const json = await res.json();
+            const newToken = json?.data?.accessToken || json?.accessToken;
+            if (newToken && !newToken.startsWith('demo-token-')) {
+              setAccessToken(newToken);
+            }
+          }
+        } catch {
+          // Best-effort keep-alive; never log out on transient error
+        }
+      }
+    };
+
+    document.addEventListener('visibilitychange', maybeSlideSession);
+    return () => document.removeEventListener('visibilitychange', maybeSlideSession);
+  }, [status, setAccessToken]);
+
+  // Listen to global 401 unauthorized event from legacy API interceptors — try silent refresh BEFORE logging out
+  useEffect(() => {
+    const handleUnauthorized = async () => {
+      try {
+        const res = await fetch('/api/backend/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const newToken = json?.data?.accessToken || json?.accessToken;
+          if (newToken && !newToken.startsWith('demo-token-')) {
+            setAccessToken(newToken);
+            return;
+          }
+        } else if (res.status >= 500) {
+          // Never force logout during temporary server restart
+          return;
+        }
+      } catch {
+        // Network glitch — keep saved login intact
+        return;
+      }
+
       logout();
       setStatus('denied');
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
@@ -139,7 +216,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
-  }, [logout, router]);
+  }, [logout, router, setAccessToken]);
 
 function getUserRoleName(rawRole: any): string {
   if (!rawRole) return '';

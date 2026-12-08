@@ -151,47 +151,76 @@ export default function LoginPage() {
     }
   }, []);
 
-  // If already logged in, automatically navigate to the user's dashboard
+  // If already logged in (or 30-day refresh cookie is still valid), automatically navigate to the user's dashboard
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const reason = params.get('reason');
-      // If explicitly redirected due to an expired or revoked session, wipe stale tokens & DO NOT auto-redirect!
-      if (reason === 'session_expired' || reason === 'session_revoked') {
+    let cancelled = false;
+
+    async function restoreOrStay() {
+      if (typeof window !== 'undefined') {
+        const params = new URLSearchParams(window.location.search);
+        const reason = params.get('reason');
+        // Only skip auto-restore when explicitly logged out by user, revoked by admin, or expired after refresh failed
+        if (reason === 'logged_out' || reason === 'session_expired' || reason === 'session_revoked') {
+          try {
+            useAuthStore.getState().logout?.();
+            localStorage.removeItem('token');
+            localStorage.removeItem('himalaya_token');
+            localStorage.removeItem('erpUser');
+            localStorage.removeItem('auth-storage');
+            sessionStorage.clear();
+          } catch {}
+          if (!cancelled) setCheckingSession(false);
+          return;
+        }
+      }
+
+      const effectiveToken = accessToken || (typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('himalaya_token') || sessionStorage.getItem('token')) : null);
+      const effectiveUser = user || (typeof window !== 'undefined' ? (() => {
         try {
-          useAuthStore.getState().logout?.();
-          localStorage.removeItem('token');
-          localStorage.removeItem('himalaya_token');
-          localStorage.removeItem('erpUser');
-          localStorage.removeItem('auth-storage');
-          sessionStorage.clear();
-        } catch {}
-        setCheckingSession(false);
+          const raw = localStorage.getItem('erpUser') || sessionStorage.getItem('erpUser');
+          return raw ? JSON.parse(raw) : null;
+        } catch { return null; }
+      })() : null);
+
+      if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken) && (isAuthenticated || effectiveUser)) {
+        const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || '';
+        const targetPath = getDefaultPath(targetRole);
+        router.replace(targetPath);
         return;
       }
+
+      // Attempt silent 30-day session restore from httpOnly refreshToken cookie before showing login form
+      try {
+        const refreshRes = await fetch('/api/backend/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (refreshRes.ok) {
+          const json = await refreshRes.json().catch(() => null);
+          const data = json?.data || json || {};
+          const restoredToken = data.accessToken;
+          const restoredUser = data.user || effectiveUser;
+          if (restoredToken && !restoredToken.startsWith('demo-token-') && restoredUser) {
+            const rawRoleCode = extractRoleString(restoredUser.roleCode || restoredUser.role);
+            const friendlyRole = toFriendlyRole(rawRoleCode, restoredUser.email);
+            login(friendlyRole, { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode }, restoredToken);
+            if (!cancelled) {
+              router.replace(getDefaultPath(rawRoleCode || friendlyRole));
+            }
+            return;
+          }
+        }
+      } catch {
+        // Ignore network error and show login form
+      }
+
+      if (!cancelled) setCheckingSession(false);
     }
 
-    const effectiveToken = accessToken || (typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('himalaya_token') || sessionStorage.getItem('token')) : null);
-    const effectiveUser = user || (typeof window !== 'undefined' ? (() => {
-      try {
-        const raw = localStorage.getItem('erpUser') || sessionStorage.getItem('erpUser');
-        return raw ? JSON.parse(raw) : null;
-      } catch { return null; }
-    })() : null);
-
-    if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken) && (isAuthenticated || effectiveUser)) {
-      const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || '';
-      const targetPath = getDefaultPath(targetRole);
-      router.replace(targetPath);
-      return;
-    }
-    if (effectiveToken && isJwtExpired(effectiveToken)) {
-      try {
-        useAuthStore.getState().logout?.();
-      } catch {}
-    }
-    setCheckingSession(false);
-  }, [isAuthenticated, accessToken, user, role, router]);
+    restoreOrStay();
+    return () => { cancelled = true; };
+  }, [isAuthenticated, accessToken, user, role, router, login]);
 
   const executeLogin = async (loginEmail: string, loginPass: string) => {
     setLoading(true);
@@ -202,6 +231,7 @@ export default function LoginPage() {
       const res = await fetch('/api/backend/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
         body: JSON.stringify({ email: cleanEmail, identifier: cleanEmail, password: loginPass }),
       });
 

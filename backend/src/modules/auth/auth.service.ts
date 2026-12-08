@@ -259,7 +259,17 @@ export class AuthService {
     refreshToken: string | undefined,
     ipAddress?: string,
     userAgent?: string,
-  ): Promise<{ accessToken: string; refreshToken: string }> {
+  ): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    user: {
+      id: string;
+      email: string;
+      name: string;
+      role: string;
+      companyId: string;
+    };
+  }> {
     if (!refreshToken) {
       throw new UnauthorizedException('Access Denied');
     }
@@ -301,30 +311,46 @@ export class AuthService {
       });
     }
 
-    await this.prisma.refreshSession.update({
-      where: { id: matchedSession.id },
-      data: { revokedAt: now },
-    });
-    this.sessionSecurity?.markSessionRevoked(matchedSession.id);
-
-    const nextSessionId = randomUUID();
+    // Keep the SAME session ID and slide its expiry forward by 30 days instead of revoking it.
+    // This prevents concurrent browser tabs or in-flight requests from receiving SESSION_REVOKED
+    // during a silent token refresh, while preserving instant admin manual revocation.
+    const sessionId = matchedSession.id;
     const tokens = await this.getTokens(
       user.id,
       user.email,
       user.role.code,
       user.companyId,
-      nextSessionId,
+      sessionId,
     );
-    await this.updateRefreshToken(
-      user.id,
-      tokens.refreshToken,
-      ipAddress,
-      userAgent,
-      nextSessionId,
-    );
-    this.sessionSecurity?.recordSessionActive(nextSessionId);
 
-    return tokens;
+    const rounds = this.configService.get<number>('bcryptRounds') || 12;
+    const nextTokenHash = await hashAsync(tokens.refreshToken, rounds);
+    const decoded = this.jwtService.decode<JwtPayload>(tokens.refreshToken);
+    const nextExpMs = decoded?.exp
+      ? decoded.exp * 1000
+      : Date.now() + 30 * 24 * 60 * 60 * 1000;
+
+    await this.prisma.refreshSession.update({
+      where: { id: sessionId },
+      data: {
+        tokenHash: nextTokenHash,
+        expiresAt: new Date(nextExpMs),
+        ...(ipAddress ? { ipAddress } : {}),
+        ...(userAgent ? { userAgent } : {}),
+      },
+    });
+    this.sessionSecurity?.recordSessionActive(sessionId);
+
+    return {
+      ...tokens,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role.code,
+        companyId: user.companyId,
+      },
+    };
   }
 
   async getTokens(

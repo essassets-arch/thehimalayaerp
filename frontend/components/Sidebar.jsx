@@ -82,14 +82,14 @@ export default function Sidebar({ isOpen, onClose }) {
   const handleLogoutClick = async (e) => {
     e.preventDefault();
     try {
-      await fetch('/api/backend/auth/logout', { method: 'POST' });
+      await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' });
     } catch { /* best effort */ }
     logout();
     onClose();
     if (typeof window !== 'undefined') {
-      window.location.href = '/login';
+      window.location.href = '/login?reason=logged_out';
     } else {
-      navigate.replace('/login');
+      navigate.replace('/login?reason=logged_out');
     }
   };
 

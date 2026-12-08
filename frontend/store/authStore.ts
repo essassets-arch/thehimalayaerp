@@ -39,6 +39,21 @@ const safeLocalStorage: StateStorage = {
   removeItem: (name) => window.localStorage.removeItem(name),
 };
 
+function readCookieValue(name: string): string | null {
+  if (typeof document === 'undefined') return null;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function setPersistentCookie(name: string, value: string, maxAgeSeconds = 30 * 24 * 60 * 60) {
+  if (typeof document === 'undefined') return;
+  const expires = new Date(Date.now() + maxAgeSeconds * 1000).toUTCString();
+  const secureFlag =
+    typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
+  document.cookie = `${name}=${value}; path=/; max-age=${maxAgeSeconds}; expires=${expires}; SameSite=Lax${secureFlag}`;
+}
+
 function getInitialAuthState(): { user: AuthUser | null; role: UserRole; isAuthenticated: boolean; accessToken: string | null } {
   if (typeof window === 'undefined') {
     return { user: null, role: null, isAuthenticated: false, accessToken: null };
@@ -58,14 +73,20 @@ function getInitialAuthState(): { user: AuthUser | null; role: UserRole; isAuthe
       }
     }
 
-    // Secondary check: token + erpUser
-    const fallbackToken = window.localStorage.getItem('token') || window.localStorage.getItem('himalaya_token');
+    // Secondary check: token + erpUser from localStorage, sessionStorage, or 30-day persistent cookies
+    const fallbackToken =
+      window.localStorage.getItem('token') ||
+      window.localStorage.getItem('himalaya_token') ||
+      readCookieValue('accessToken') ||
+      readCookieValue('token') ||
+      readCookieValue('himalaya_token');
     const rawUser = window.localStorage.getItem('erpUser') || window.sessionStorage.getItem('erpUser');
     if (fallbackToken && !fallbackToken.startsWith('demo-token-')) {
       const parsedUser = rawUser ? JSON.parse(rawUser) : null;
+      const cookieRole = readCookieValue('role');
       return {
         user: parsedUser,
-        role: parsedUser?.role || null,
+        role: parsedUser?.role || cookieRole || null,
         isAuthenticated: true,
         accessToken: fallbackToken,
       };
@@ -100,14 +121,14 @@ export const useAuthStore = create<AuthState>()(
             localStorage.setItem('himalaya_token', accessToken);
             localStorage.setItem('erpUser', JSON.stringify(user));
 
-            // Sync cookies for server/middleware/proxy route accessibility
+            // Sync 30-day persistent cookies for server/middleware/proxy route accessibility
             const maxAge = 30 * 24 * 60 * 60; // 30 days
-            document.cookie = `accessToken=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax`;
-            document.cookie = `token=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax`;
-            document.cookie = `himalaya_token=${accessToken}; path=/; max-age=${maxAge}; SameSite=Lax`;
+            setPersistentCookie('accessToken', accessToken, maxAge);
+            setPersistentCookie('token', accessToken, maxAge);
+            setPersistentCookie('himalaya_token', accessToken, maxAge);
             if (role) {
               const roleStr = typeof role === 'object' ? (role as any)?.code || (role as any)?.role || '' : String(role);
-              document.cookie = `role=${encodeURIComponent(roleStr)}; path=/; max-age=${maxAge}; SameSite=Lax`;
+              setPersistentCookie('role', encodeURIComponent(roleStr), maxAge);
             }
 
             // Clear previous user's notifications to guarantee strict isolation
@@ -129,9 +150,9 @@ export const useAuthStore = create<AuthState>()(
             localStorage.setItem('token', token);
             localStorage.setItem('himalaya_token', token);
             const maxAge = 30 * 24 * 60 * 60; // 30 days
-            document.cookie = `accessToken=${token}; path=/; max-age=${maxAge}; SameSite=Lax`;
-            document.cookie = `token=${token}; path=/; max-age=${maxAge}; SameSite=Lax`;
-            document.cookie = `himalaya_token=${token}; path=/; max-age=${maxAge}; SameSite=Lax`;
+            setPersistentCookie('accessToken', token, maxAge);
+            setPersistentCookie('token', token, maxAge);
+            setPersistentCookie('himalaya_token', token, maxAge);
           } else {
             sessionStorage.removeItem('token');
             sessionStorage.removeItem('himalaya_token');
