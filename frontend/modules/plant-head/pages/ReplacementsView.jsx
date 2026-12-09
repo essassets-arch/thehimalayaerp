@@ -35,7 +35,7 @@ export default function ReplacementsView() {
       if (document.visibilityState === 'visible') loadRequests({ silent: true });
     };
     window.addEventListener('focus', refresh);
-    const interval = window.setInterval(refresh, 10000);
+    const interval = window.setInterval(refresh, 30_000);
     return () => {
       window.removeEventListener('focus', refresh);
       window.clearInterval(interval);

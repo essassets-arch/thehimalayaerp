@@ -51,7 +51,10 @@ export default function PurchaseIndentsView() {
       if (active) await refreshQueue();
     };
     poll();
-    const interval = setInterval(poll, 3000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      poll();
+    }, 30_000);
     return () => {
       active = false;
       clearInterval(interval);

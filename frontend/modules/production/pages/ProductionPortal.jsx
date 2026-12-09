@@ -685,12 +685,8 @@ export default function ProductionPortal() {
 
   const fetchDirectSalesOrders = useCallback(async () => {
     try {
-      const res = await backendFetch(`/api/backend/sales/orders?page=1&pageSize=200&_t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: {
-          'Cache-Control': 'no-cache, no-store, max-age=0',
-          'Pragma': 'no-cache',
-        },
+      const res = await backendFetch('/api/backend/sales/orders?page=1&pageSize=200', {
+        cacheTtlMs: 20_000,
       });
       const items = Array.isArray(res) ? res : (Array.isArray(res?.data) ? res.data : []);
       setDirectBackendOrders(items);
@@ -702,13 +698,8 @@ export default function ProductionPortal() {
   const loadIncomingOrders = useCallback(async () => {
     setLoadingIncomingOrders(true);
     try {
-      const res = await backendFetch(`/api/backend/production/incoming-orders?_t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: {
-          'Cache-Control': 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0',
-          'Pragma': 'no-cache',
-          'Expires': '0',
-        },
+      const res = await backendFetch('/api/backend/production/incoming-orders', {
+        cacheTtlMs: 15_000,
       });
       const pendingItems = Array.isArray(res?.pending)
         ? res.pending
@@ -729,12 +720,8 @@ export default function ProductionPortal() {
 
   const loadBackendWorkOrders = useCallback(async () => {
     try {
-      const result = await backendFetch(`/api/backend/production/work-orders?_t=${Date.now()}`, {
-        cache: 'no-store',
-        headers: {
-          'Cache-Control': 'no-cache, no-store, max-age=0',
-          'Pragma': 'no-cache',
-        },
+      const result = await backendFetch('/api/backend/production/work-orders', {
+        cacheTtlMs: 15_000,
       });
       setBackendWorkOrders(Array.isArray(result) ? result : result?.data || []);
     } catch (error) {

@@ -69,7 +69,10 @@ export default function MaterialIndentApproval() {
     };
 
     fetchFresh();
-    const interval = setInterval(fetchFresh, 3000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      fetchFresh();
+    }, 30_000);
     return () => {
       active = false;
       clearInterval(interval);

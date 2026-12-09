@@ -294,7 +294,10 @@ export default function AttendanceView({ employees: propEmployees }) {
     loadPunches();
     window.addEventListener('storage', loadPunches);
     window.addEventListener('himalaya:punch', loadPunches);
-    const interval = setInterval(loadPunches, 5000);
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      loadPunches();
+    }, 30_000);
     return () => {
       window.removeEventListener('storage', loadPunches);
       window.removeEventListener('himalaya:punch', loadPunches);

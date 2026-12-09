@@ -104,6 +104,7 @@ export default function FinanceManagerDashboardView({
   const fetchAllFinanceData = useCallback(async () => {
     try {
       setIsRefreshing(true);
+      const dashCache = { cacheTtlMs: 60_000 };
       const [
         ordersRes,
         applArRes,
@@ -120,20 +121,20 @@ export default function FinanceManagerDashboardView({
         pendingPmtsRes,
         payrollRes
       ] = await Promise.allSettled([
-        backendFetch('/api/backend/sales/orders?page=1&limit=1000').catch(() => null),
-        backendFetch('/api/backend/back-office/appl-ar?page=1&limit=2000').catch(() => null),
-        backendFetch('/api/backend/back-office/hcppl-ar/entries?page=1&limit=2000').catch(() => null),
-        backendFetch('/api/backend/back-office/hcppl-ar/register?page=1&limit=2000').catch(() => null),
-        backendFetch('/api/backend/reports/finance/ar-invoices?limit=2000').catch(() => null),
-        backendFetch('/api/backend/procurement/purchase-orders?page=1&limit=1000').catch(() => null),
-        backendFetch('/api/backend/finance/expenses?limit=1000').catch(() => null),
-        backendFetch('/api/backend/expenses/all?page=1&limit=1000').catch(() => null),
-        backendFetch('/api/backend/brand-analysis-requests?page=1&limit=1000').catch(() => null),
-        backendFetch('/api/backend/users?page=1&limit=1000').catch(() => null),
-        backendFetch('/api/backend/finance/payments?page=1&limit=1000').catch(() => null),
-        backendFetch('/api/backend/finance/payments/sales-recorded').catch(() => null),
-        backendFetch('/api/backend/finance/payments/pending').catch(() => null),
-        backendFetch('/api/backend/hr/payroll?page=1&limit=500').catch(() => null)
+        backendFetch('/api/backend/sales/orders?page=1&limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/back-office/appl-ar?page=1&limit=2000', dashCache).catch(() => null),
+        backendFetch('/api/backend/back-office/hcppl-ar/entries?page=1&limit=2000', dashCache).catch(() => null),
+        backendFetch('/api/backend/back-office/hcppl-ar/register?page=1&limit=2000', dashCache).catch(() => null),
+        backendFetch('/api/backend/reports/finance/ar-invoices?limit=2000', dashCache).catch(() => null),
+        backendFetch('/api/backend/procurement/purchase-orders?page=1&limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/finance/expenses?limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/expenses/all?page=1&limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/brand-analysis-requests?page=1&limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/users?page=1&limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/finance/payments?page=1&limit=1000', dashCache).catch(() => null),
+        backendFetch('/api/backend/finance/payments/sales-recorded', dashCache).catch(() => null),
+        backendFetch('/api/backend/finance/payments/pending', dashCache).catch(() => null),
+        backendFetch('/api/backend/hr/payroll?page=1&limit=500', dashCache).catch(() => null)
       ]);
 
       const fetchedPmts = parseList(pmtsRes);

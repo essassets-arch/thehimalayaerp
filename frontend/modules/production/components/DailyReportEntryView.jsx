@@ -534,7 +534,7 @@ export default function DailyReportEntryView({
   const fetchProducts = useCallback(async () => {
     try {
       setLoadingProducts(true);
-      const res = await backendFetch('/api/backend/products?scope=daily-report&limit=5000', { cacheTtlMs: 0 });
+      const res = await backendFetch('/api/backend/products?scope=daily-report&limit=5000', { cacheTtlMs: 60_000 });
       const rawList = Array.isArray(res) ? res : res?.items || res?.data || [];
 
       const rawKeywords = [

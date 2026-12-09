@@ -35,7 +35,7 @@ const DISPATCH_ROLES = [
   'ADMIN',
 ];
 
-@Controller('dispatch/daily-reports')
+@Controller(['dispatch/daily-reports', 'dispatch-2/daily-reports'])
 @UseGuards(JwtAuthGuard, RolesGuard, PermissionsGuard)
 @Roles(...DISPATCH_ROLES)
 export class Dispatch1DailyReportController {
