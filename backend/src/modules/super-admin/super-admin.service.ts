@@ -6,8 +6,8 @@ import { PrismaService } from '../../database/prisma.service';
 import { dispatchAnalyticsPeriod, dispatchDay, recordedDispatchLocation } from '../plant-head/dispatch-analytics-period';
 import { getIstDateString, getIstDayBoundsUtc } from '../location/location-time.util';
 
-const ANALYTICS_CACHE_TTL_MS = 15_000;
-const ANALYTICS_CACHE_MAX_ENTRIES = 120;
+const ANALYTICS_CACHE_TTL_MS = 30_000;
+const ANALYTICS_CACHE_MAX_ENTRIES = 160;
 
 @Injectable()
 export class SuperAdminService implements OnApplicationBootstrap {

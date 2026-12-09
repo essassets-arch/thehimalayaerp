@@ -424,12 +424,10 @@ export class InventoryService {
       throw new BadRequestException('Company ID is required');
     }
 
-    // 1. Load authoritative Raw Material catalog & live balances (100% database-driven)
-    const inventoryItems = await loadRawInventory(this.prisma, companyId);
-
-    // 2. Fetch live transactions, QC inspections, material requests, purchase indents, and GRNs in parallel
-    const [transactions, qcInspections, materialRequests, purchaseIndents, goodsReceiptNotes] =
+    // Load raw material catalog & live activity tables in PARALLEL (eliminates serial round-trip!)
+    const [inventoryItems, transactions, qcInspections, materialRequests, purchaseIndents, goodsReceiptNotes] =
       await Promise.all([
+        loadRawInventory(this.prisma, companyId),
         this.prisma.inventoryTransaction.findMany({
           where: { companyId },
           orderBy: { createdAt: 'desc' },

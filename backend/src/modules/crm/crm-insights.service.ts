@@ -74,7 +74,25 @@ export class CrmInsightsService {
             deletedAt: null,
             ...getOrderSalesScope(userId, role),
           },
-          include: { workflowState: true, items: true, dispatches: true },
+          include: {
+            workflowState: { select: { id: true, code: true, name: true } },
+            items: true,
+            dispatches: {
+              select: {
+                id: true,
+                dispatchNo: true,
+                status: true,
+                dispatchCategory: true,
+                dispatchedAt: true,
+                deliveredAt: true,
+                vehicleNumber: true,
+                driverName: true,
+                invoiceNumber: true,
+                podUrl: true,
+                createdAt: true,
+              },
+            },
+          },
           orderBy: { createdAt: 'desc' },
         }),
         this.prisma.salesInvoice.findMany({
@@ -122,8 +140,19 @@ export class CrmInsightsService {
       ? await this.prisma.workflowHistory.findMany({
           where: { entityId: { in: entityIds } },
           orderBy: { createdAt: 'desc' },
+          take: 100,
         })
       : [];
+    // Sanitize large inline base64 POD blobs from Customer 360 orders
+    for (const o of orders as any[]) {
+      if (Array.isArray(o.dispatches)) {
+        for (const d of o.dispatches) {
+          if (typeof d.podUrl === 'string' && d.podUrl.startsWith('data:') && d.podUrl.length > 512 && d.id) {
+            d.podUrl = `/api/backend/logistics/dispatches/${d.id}/media/pod`;
+          }
+        }
+      }
+    }
     const activities = leads.flatMap((lead) =>
       lead.activities.map((activity) => ({
         ...activity,

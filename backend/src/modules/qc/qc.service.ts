@@ -35,16 +35,58 @@ export class QcService {
         workOrder: {
           include: {
             productionPlan: {
-              include: { salesOrder: { include: { customer: true } } },
+              select: {
+                id: true,
+                planNumber: true,
+                status: true,
+                salesOrderId: true,
+                salesOrder: {
+                  select: {
+                    id: true,
+                    orderNumber: true,
+                    status: true,
+                    orderDate: true,
+                    requestedDeliveryDate: true,
+                    customer: {
+                      select: {
+                        id: true,
+                        companyName: true,
+                        contactPerson: true,
+                        phone: true,
+                      },
+                    },
+                  },
+                },
+              },
             },
             salesOrderItem: {
-              include: {
-                product: true,
+              select: {
+                id: true,
+                productId: true,
+                productNameSnapshot: true,
+                productCodeSnapshot: true,
+                orderedQuantity: true,
+                unit: true,
+                product: {
+                  select: {
+                    id: true,
+                    name: true,
+                    sku: true,
+                    publicId: true,
+                    category: true,
+                    productType: true,
+                    dispatchCategory: true,
+                    isTrading: true,
+                    unit: true,
+                    size: true,
+                    capacity: true,
+                  },
+                },
               },
             },
           },
         },
-        workflowState: true,
+        workflowState: { select: { id: true, code: true, name: true } },
       },
       orderBy: { createdAt: 'desc' },
     });

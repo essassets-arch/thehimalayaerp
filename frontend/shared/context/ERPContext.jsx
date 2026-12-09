@@ -180,7 +180,26 @@ export const useERP = () => {
   const syncData = useCallback(async (force = false) => {
     const now = Date.now();
     const authUserForKey = useAuthStore.getState().user;
-    const currentUserKey = String(authUserForKey?.id || authUserForKey?.sub || authUserForKey?.email || '');
+    const rawPathForKey = typeof window !== 'undefined' ? (window.location.pathname || '').toLowerCase() : '';
+    const routeBucket =
+      rawPathForKey.startsWith('/store') ||
+      rawPathForKey.startsWith('/procurement') ||
+      rawPathForKey.startsWith('/finance/po') ||
+      rawPathForKey.startsWith('/finance/purchase') ||
+      rawPathForKey.startsWith('/finance/vendor') ||
+      rawPathForKey.startsWith('/plant-head/indent') ||
+      rawPathForKey.startsWith('/plant-head/purchase') ||
+      rawPathForKey.startsWith('/plant-head/material') ||
+      rawPathForKey.startsWith('/super-admin/purchase')
+        ? 'proc'
+        : rawPathForKey.startsWith('/plant-head/raw-inventory')
+        ? 'inv'
+        : rawPathForKey.startsWith('/sales') || rawPathForKey.startsWith('/supersales')
+        ? 'sales'
+        : rawPathForKey.startsWith('/super-admin/audit') || rawPathForKey.startsWith('/admin/audit')
+        ? 'audit'
+        : 'none';
+    const currentUserKey = `${String(authUserForKey?.id || authUserForKey?.sub || authUserForKey?.email || '')}::${routeBucket}`;
     const cooldownMs = force ? 250 : 60_000;
     if (syncInFlight || (lastSyncedUserKey === currentUserKey && now - lastSyncStartedAt < cooldownMs)) return;
     lastSyncStartedAt = now;
@@ -217,31 +236,59 @@ export const useERP = () => {
         try {
           const authUser = useAuthStore.getState().user;
           const role = authUser?.role || '';
+          const currentPath = typeof window !== 'undefined' ? (window.location.pathname || '').toLowerCase() : '';
           const isBackOffice = role.toLowerCase().includes('back') && role.toLowerCase().includes('office');
           const isProcurementRole = ['Super Admin', 'Admin', 'Procurement', 'Procurement Executive', 'Plant Head', 'Finance', 'Store'].some(r => role.toLowerCase().includes(r.toLowerCase()));
 
-          const canReadProcurement = isProcurementRole || hasPermission(authUser, 'procurement.indents.read');
-          const canReadPOs = isProcurementRole || hasPermission(authUser, 'procurement.purchase_orders.read');
-          const canReadGRNs = isProcurementRole || hasPermission(authUser, 'procurement.grns.read');
+          // Route-scope background hydration so panels NEVER waste 4-11 parallel API calls on data they don't display!
+          const isProcurementRoute =
+            currentPath.startsWith('/store') ||
+            currentPath.startsWith('/procurement') ||
+            currentPath.startsWith('/finance/po') ||
+            currentPath.startsWith('/finance/purchase') ||
+            currentPath.startsWith('/finance/vendor') ||
+            currentPath.startsWith('/plant-head/indent') ||
+            currentPath.startsWith('/plant-head/purchase') ||
+            currentPath.startsWith('/plant-head/material') ||
+            currentPath.startsWith('/super-admin/purchase');
+          const isInventoryCatalogRoute =
+            currentPath.startsWith('/store') ||
+            currentPath.startsWith('/procurement') ||
+            currentPath.startsWith('/plant-head/raw-inventory') ||
+            currentPath.startsWith('/plant-head/material');
+          const isSalesRoute = currentPath.startsWith('/sales') || currentPath.startsWith('/supersales');
+          const isAuditRoute = currentPath.startsWith('/super-admin/audit') || currentPath.startsWith('/admin/audit');
+
+          const canReadProcurement = isProcurementRoute && (isProcurementRole || hasPermission(authUser, 'procurement.indents.read'));
+          const canReadPOs = isProcurementRoute && (isProcurementRole || hasPermission(authUser, 'procurement.purchase_orders.read'));
+          const canReadGRNs = isProcurementRoute && (isProcurementRole || hasPermission(authUser, 'procurement.grns.read'));
           const canReadVendorInvoices =
-            ['Super Admin', 'Admin', 'Finance', 'Procurement'].some(r => role.toLowerCase().includes(r.toLowerCase())) ||
-            hasPermission(authUser, 'procurement.invoices.read');
+            isProcurementRoute && (
+              ['Super Admin', 'Admin', 'Finance', 'Procurement'].some(r => role.toLowerCase().includes(r.toLowerCase())) ||
+              hasPermission(authUser, 'procurement.invoices.read')
+            );
           const canReadVendorPayments =
-            ['Super Admin', 'Admin', 'Finance', 'Procurement'].some(r => role.toLowerCase().includes(r.toLowerCase())) ||
-            hasPermission(authUser, 'procurement.payments.read');
-          const canReadOperationsCatalog = [
+            isProcurementRoute && (
+              ['Super Admin', 'Admin', 'Finance', 'Procurement'].some(r => role.toLowerCase().includes(r.toLowerCase())) ||
+              hasPermission(authUser, 'procurement.payments.read')
+            );
+          const canReadProductsCatalog = (isInventoryCatalogRoute || isSalesRoute) && [
             'Super Admin', 'Admin', 'Store', 'Production', 'Plant Head', 'Sales', 'SuperSales', 'Finance', 'Procurement'
           ].some(r => role.toLowerCase().includes(r.toLowerCase())) && !isBackOffice;
-          const canReadAudit = authUser?.role === 'Super Admin' || authUser?.role === 'Admin';
-          const canReadReminders =
+          const canReadOperationsCatalog = isInventoryCatalogRoute && [
+            'Super Admin', 'Admin', 'Store', 'Production', 'Plant Head', 'Finance', 'Procurement'
+          ].some(r => role.toLowerCase().includes(r.toLowerCase())) && !isBackOffice;
+          const canReadAudit = isAuditRoute && (authUser?.role === 'Super Admin' || authUser?.role === 'Admin');
+          const canReadReminders = isSalesRoute && (
             authUser?.role === 'Sales Executive' ||
             authUser?.role === 'SuperSales' ||
             (authUser?.role && String(authUser.role).startsWith('SuperSales')) ||
             authUser?.role === 'Sales Manager' ||
             authUser?.role === 'Super Admin' ||
-            authUser?.role === 'Admin';
+            authUser?.role === 'Admin'
+          );
 
-          // Execute all independent panel sync fetches in parallel instead of a 12-step serial waterfall
+          // Execute only the route-relevant panel sync fetches in parallel
           const [
             indentsRes,
             posRes,
@@ -260,7 +307,7 @@ export const useERP = () => {
             canReadGRNs ? grnService.list({ limit: 100 }).catch(() => []) : Promise.resolve([]),
             canReadVendorInvoices ? vendorInvoiceService.list({ limit: 100 }).catch(() => []) : Promise.resolve([]),
             canReadVendorPayments ? vendorPaymentService.list({ limit: 100 }).catch(() => []) : Promise.resolve([]),
-            canReadOperationsCatalog ? backendFetch('/api/backend/products?page=1&limit=100').catch(() => []) : Promise.resolve([]),
+            canReadProductsCatalog ? backendFetch('/api/backend/products?page=1&limit=100').catch(() => []) : Promise.resolve([]),
             canReadOperationsCatalog ? backendFetch('/api/backend/warehouses').catch(() => []) : Promise.resolve([]),
             canReadOperationsCatalog ? backendFetch('/api/backend/suppliers').catch(() => []) : Promise.resolve([]),
             canReadOperationsCatalog ? backendFetch('/api/backend/inventory/stock-levels').catch(() => []) : Promise.resolve([]),

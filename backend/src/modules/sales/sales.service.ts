@@ -121,6 +121,33 @@ const HISTORICAL_DISPATCH_INVOICES: Record<string, string> = {
 
 @Injectable()
 export class SalesService {
+  private cachedDefaultCompanyId: string | null = null;
+
+  private async resolveDefaultCompanyId(): Promise<string> {
+    if (this.cachedDefaultCompanyId) return this.cachedDefaultCompanyId;
+    const found = (await this.prisma.company.findFirst({ select: { id: true } }))?.id;
+    this.cachedDefaultCompanyId = found || 'd039cfa4-e78b-4138-adfc-1b0f14cffa91';
+    return this.cachedDefaultCompanyId;
+  }
+
+  private sanitizeOrderDispatchMedia(records: any[]) {
+    for (const order of records) {
+      if (!Array.isArray(order?.dispatches)) continue;
+      for (const d of order.dispatches) {
+        if (!d?.id) continue;
+        if (typeof d.podUrl === 'string' && d.podUrl.startsWith('data:') && d.podUrl.length > 512) {
+          d.podUrl = `/api/backend/logistics/dispatches/${d.id}/media/pod`;
+        }
+        if (typeof d.deliveryPhotoUrl === 'string' && d.deliveryPhotoUrl.startsWith('data:') && d.deliveryPhotoUrl.length > 512) {
+          d.deliveryPhotoUrl = `/api/backend/logistics/dispatches/${d.id}/media/deliveryPhoto`;
+        }
+        if (typeof d.signatureUrl === 'string' && d.signatureUrl.startsWith('data:') && d.signatureUrl.length > 512) {
+          d.signatureUrl = `/api/backend/logistics/dispatches/${d.id}/media/signature`;
+        }
+      }
+    }
+  }
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly sequenceService: SequenceService,
@@ -212,23 +239,37 @@ export class SalesService {
       }
     }
 
+    const leanLeadSelect = {
+      id: true,
+      leadNumber: true,
+      companyName: true,
+      projectName: true,
+      groupName: true,
+      gstName: true,
+      gstNumber: true,
+      contactPerson: true,
+      phone: true,
+      email: true,
+      address: true,
+    };
+
     const baseFindManyInclude = {
       customer: true,
       quotation: {
         include: {
-          lead: true,
+          lead: { select: leanLeadSelect },
           items: true,
         },
       },
       sourceQuotation: {
         include: {
-          lead: true,
+          lead: { select: leanLeadSelect },
           items: true,
         },
       },
       salesExecutive: { select: { id: true, name: true, email: true } },
       items: { include: { product: true, dispatchItems: true } },
-      workflowState: true,
+      workflowState: { select: { id: true, code: true, name: true } },
       productionPlans: {
         orderBy: { createdAt: 'desc' as const },
         take: 1,
@@ -282,9 +323,8 @@ export class SalesService {
         throw err;
       }
     }
-    const resolvedCompanyId =
-      (await this.prisma.company.findFirst())?.id ||
-      'd039cfa4-e78b-4138-adfc-1b0f14cffa91';
+    this.sanitizeOrderDispatchMedia(records);
+    const resolvedCompanyId = await this.resolveDefaultCompanyId();
     const mapped = await this.mapSalesOrdersWithFulfillment(
       records,
       resolvedCompanyId,
@@ -1657,28 +1697,38 @@ export class SalesService {
   }
 
   private async getFulfillmentData(orders: any[], companyId: string) {
-    const allItemIds = orders.flatMap((o) => o.items?.map((i) => i.id) || []);
+    const allItemIds = Array.from(
+      new Set(orders.flatMap((o) => o.items?.map((i) => i.id) || []).filter(Boolean)),
+    );
     const allProductIds = Array.from(
-      new Set(orders.flatMap((o) => o.items?.map((i) => i.productId) || [])),
+      new Set(orders.flatMap((o) => o.items?.map((i) => i.productId) || []).filter(Boolean)),
     );
 
-    const fgRecords = await this.prisma.finishedGoods.findMany({
-      where: {
-        productId: { in: allProductIds },
-      },
-    });
-
-    const dispatchItems = await this.prisma.dispatchItem.findMany({
-      where: {
-        salesOrderItemId: { in: allItemIds },
-      },
-    });
-
-    const allocations = await this.prisma.salesOrderAllocation.findMany({
-      where: {
-        salesOrderItemId: { in: allItemIds },
-      },
-    });
+    const [fgRecords, dispatchItems, allocations] = await Promise.all([
+      allProductIds.length > 0
+        ? this.prisma.finishedGoods.findMany({
+            where: { productId: { in: allProductIds } },
+            select: { productId: true, availableQuantity: true },
+          })
+        : Promise.resolve([]),
+      allItemIds.length > 0
+        ? this.prisma.dispatchItem.findMany({
+            where: { salesOrderItemId: { in: allItemIds } },
+            select: { salesOrderItemId: true, quantity: true },
+          })
+        : Promise.resolve([]),
+      allItemIds.length > 0
+        ? this.prisma.salesOrderAllocation.findMany({
+            where: { salesOrderItemId: { in: allItemIds } },
+            select: {
+              salesOrderItemId: true,
+              allocationType: true,
+              reservedQuantity: true,
+              productionQuantity: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
 
     const fgMap = new Map<string, number>();
     for (const fg of fgRecords) {
