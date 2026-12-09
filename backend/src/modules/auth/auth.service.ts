@@ -312,14 +312,14 @@ export class AuthService {
     }
 
     // Keep the SAME session ID and slide its expiry forward by 30 days.
-    // Reuse the existing refreshToken & tokenHash if > 7 days remain so concurrent browser tabs
-    // or React StrictMode double-fetches NEVER race and invalidate each other with SESSION_REVOKED.
+    // Reuse the existing refreshToken & tokenHash unless < 24h remain so concurrent mobile/tab
+    // wake-ups NEVER race and invalidate each other with SESSION_REVOKED.
     const sessionId = matchedSession.id;
     const decodedExisting = this.jwtService.decode<JwtPayload>(refreshToken);
     const existingExpMs = decodedExisting?.exp ? decodedExisting.exp * 1000 : 0;
-    const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
     const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
-    const shouldRotateRefresh = !existingExpMs || existingExpMs - Date.now() < SEVEN_DAYS_MS;
+    const shouldRotateRefresh = !existingExpMs || existingExpMs - Date.now() < ONE_DAY_MS;
 
     const tokens = await this.getTokens(
       user.id,
@@ -373,7 +373,9 @@ export class AuthService {
    */
   async restoreSessionIfValid(params: {
     refreshToken?: string;
+    refreshTokens?: string[];
     accessToken?: string;
+    accessTokens?: string[];
     ipAddress?: string;
     userAgent?: string;
   }): Promise<{
@@ -393,17 +395,33 @@ export class AuthService {
     const accessSecret =
       this.configService.get<string>('jwt.accessSecret') || 'secret';
 
-    // 1. Prefer refresh token (cookie or fallback header/body)
-    if (params.refreshToken) {
+    const candidateRefreshTokens = Array.from(
+      new Set(
+        [...(params.refreshTokens || []), params.refreshToken]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+    const candidateAccessTokens = Array.from(
+      new Set(
+        [...(params.accessTokens || []), params.accessToken]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+
+    // 1. Try ALL candidate refresh tokens (header -> client cookie -> httpOnly cookie)
+    // so a stale legacy cookie can NEVER shadow a valid newer refresh token.
+    for (const candidateRt of candidateRefreshTokens) {
       try {
         const verified = await this.jwtService.verifyAsync<JwtPayload>(
-          params.refreshToken,
+          candidateRt,
           { secret: refreshSecret },
         );
         if (verified?.sub) {
           const refreshed = await this.refreshTokens(
             verified.sub,
-            params.refreshToken,
+            candidateRt,
             params.ipAddress,
             params.userAgent,
           );
@@ -415,24 +433,40 @@ export class AuthService {
           };
         }
       } catch {
-        // Fall through to access token check
+        // Try next candidate refresh token
       }
     }
 
-    // 2. Fallback: valid non-revoked 30-day accessToken (e.g. if browser/proxy stripped httpOnly cookie)
-    if (params.accessToken) {
+    // 2. Fallback: try ALL candidate non-revoked 30-day accessTokens (e.g. if Android WebView
+    // dropped the httpOnly cookie or only preserved accessToken) and slide RefreshSession forward.
+    const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+    for (const candidateAt of candidateAccessTokens) {
       try {
         const verified = await this.jwtService.verifyAsync<JwtPayload>(
-          params.accessToken,
+          candidateAt,
           { secret: accessSecret },
         );
         if (verified?.sub) {
           await this.sessionSecurity?.validateAccessSession(verified);
           const user = await this.usersService.findById(verified.sub);
           if (user && user.isActive) {
+            // Slide active RefreshSession expiry forward so a live user never expires mid-month
+            if (verified.sid) {
+              await this.prisma.refreshSession
+                .updateMany({
+                  where: { id: verified.sid, revokedAt: null },
+                  data: {
+                    expiresAt: new Date(Date.now() + THIRTY_DAYS_MS),
+                    ...(params.ipAddress ? { ipAddress: params.ipAddress } : {}),
+                    ...(params.userAgent ? { userAgent: params.userAgent } : {}),
+                  },
+                })
+                .catch(() => {});
+              this.sessionSecurity?.recordSessionActive(verified.sid);
+            }
             return {
               authenticated: true,
-              accessToken: params.accessToken,
+              accessToken: candidateAt,
               user: {
                 id: user.id,
                 email: user.email,
@@ -444,7 +478,7 @@ export class AuthService {
           }
         }
       } catch {
-        // Not authenticated
+        // Try next candidate access token
       }
     }
 

@@ -101,20 +101,32 @@ export class AuthController {
     const reqWithMeta = req as Request & {
       cookies?: Record<string, string>;
     };
-    const refreshToken =
-      reqWithMeta.cookies?.refreshToken ||
-      reqWithMeta.cookies?.himalaya_refresh_token ||
-      (req.headers['x-refresh-token'] as string) ||
-      undefined;
+    const refreshTokens = Array.from(
+      new Set(
+        [
+          req.headers['x-refresh-token'] as string,
+          reqWithMeta.cookies?.himalaya_refresh_token,
+          reqWithMeta.cookies?.refreshToken,
+        ]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
     const authHeader = req.headers.authorization;
-    const accessToken =
-      (typeof authHeader === 'string'
-        ? authHeader.replace(/^Bearer\s+/i, '').trim()
-        : '') ||
-      reqWithMeta.cookies?.accessToken ||
-      reqWithMeta.cookies?.token ||
-      reqWithMeta.cookies?.himalaya_token ||
-      undefined;
+    const accessTokens = Array.from(
+      new Set(
+        [
+          typeof authHeader === 'string'
+            ? authHeader.replace(/^Bearer\s+/i, '').trim()
+            : '',
+          reqWithMeta.cookies?.accessToken,
+          reqWithMeta.cookies?.token,
+          reqWithMeta.cookies?.himalaya_token,
+        ]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
 
     const userAgent =
       (req.headers['x-client-user-agent'] as string) ||
@@ -123,8 +135,10 @@ export class AuthController {
     const ip = extractClientIp(req);
 
     const session = await this.authService.restoreSessionIfValid({
-      refreshToken,
-      accessToken,
+      refreshToken: refreshTokens[0],
+      refreshTokens,
+      accessToken: accessTokens[0],
+      accessTokens,
       ipAddress: ip,
       userAgent,
     });
@@ -156,21 +170,33 @@ export class AuthController {
       cookies?: Record<string, string>;
       user?: AuthenticatedUser;
     };
-    const refreshToken =
-      reqWithMeta.cookies?.refreshToken ||
-      reqWithMeta.cookies?.himalaya_refresh_token ||
-      body?.refreshToken ||
-      (req.headers['x-refresh-token'] as string) ||
-      undefined;
+    const refreshTokens = Array.from(
+      new Set(
+        [
+          body?.refreshToken,
+          req.headers['x-refresh-token'] as string,
+          reqWithMeta.cookies?.himalaya_refresh_token,
+          reqWithMeta.cookies?.refreshToken,
+        ]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
     const authHeader = req.headers.authorization;
-    const accessToken =
-      (typeof authHeader === 'string'
-        ? authHeader.replace(/^Bearer\s+/i, '').trim()
-        : '') ||
-      reqWithMeta.cookies?.accessToken ||
-      reqWithMeta.cookies?.token ||
-      reqWithMeta.cookies?.himalaya_token ||
-      undefined;
+    const accessTokens = Array.from(
+      new Set(
+        [
+          typeof authHeader === 'string'
+            ? authHeader.replace(/^Bearer\s+/i, '').trim()
+            : '',
+          reqWithMeta.cookies?.accessToken,
+          reqWithMeta.cookies?.token,
+          reqWithMeta.cookies?.himalaya_token,
+        ]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
 
     const userAgent =
       (req.headers['x-client-user-agent'] as string) ||
@@ -179,8 +205,10 @@ export class AuthController {
     const ip = extractClientIp(req);
 
     const restored = await this.authService.restoreSessionIfValid({
-      refreshToken,
-      accessToken,
+      refreshToken: refreshTokens[0],
+      refreshTokens,
+      accessToken: accessTokens[0],
+      accessTokens,
       ipAddress: ip,
       userAgent,
     });

@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import { loadPersistentSession, probeServerSessionWithRetry } from '@/lib/persistentSession';
+import { loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
 import { KeyRound, Mail, ShieldCheck, Eye, EyeOff, Lock } from 'lucide-react';
 
 function extractRoleString(rawRole: any): string {
@@ -160,8 +160,9 @@ export default function LoginPage() {
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search);
         const reason = params.get('reason');
-        // Only skip auto-restore when explicitly logged out by user, revoked by admin, or expired after refresh failed
-        if (reason === 'logged_out' || reason === 'session_expired' || reason === 'session_revoked') {
+        // Only skip auto-restore when explicitly logged out by user or revoked by admin.
+        // If someone landed here from an old ?reason=session_expired link, still try recovering a valid 30d session first.
+        if (reason === 'logged_out' || reason === 'session_revoked') {
           try {
             useAuthStore.getState().logout?.();
             localStorage.removeItem('token');
@@ -266,12 +267,22 @@ export default function LoginPage() {
 
       const rawRoleCode = extractRoleString(receivedUser.role);
       const friendlyRole = toFriendlyRole(rawRoleCode, receivedUser.email);
+      const normalizedUser = { ...receivedUser, role: friendlyRole, roleCode: rawRoleCode };
       login(
         friendlyRole,
-        { ...receivedUser, role: friendlyRole, roleCode: rawRoleCode },
+        normalizedUser,
         receivedToken,
         data.refreshToken || null,
       );
+
+      // Await IndexedDB + Cache Storage disk commit BEFORE hard navigation
+      // so Android Flutter InAppWebView never aborts the SQLite write on page unload.
+      await savePersistentSession({
+        accessToken: receivedToken,
+        refreshToken: data.refreshToken || null,
+        user: normalizedUser,
+        role: friendlyRole,
+      });
 
       const redirectPath = getDefaultPath(rawRoleCode || friendlyRole);
       window.location.href = redirectPath;

@@ -7,7 +7,12 @@
  */
 
 import { useAuthStore } from '@/store/authStore';
-import { loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
+import {
+  loadPersistentSession,
+  probeServerSessionWithRetry,
+  readCookieValue,
+  savePersistentSession,
+} from '@/lib/persistentSession';
 
 type BackendFetchInit = {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
@@ -24,14 +29,17 @@ function getAuthHeaders(extra: BackendFetchInit): Record<string, string> {
   const headers: Record<string, string> = {};
   if (!(extra.body instanceof FormData)) headers['Content-Type'] = 'application/json';
 
-  // Grab the in-memory access token, or fall back to localStorage/sessionStorage on refresh
+  // Grab the in-memory access token, or fall back to localStorage/sessionStorage/30d cookies on refresh
   let token = useAuthStore.getState().accessToken;
   if (!token && typeof window !== 'undefined') {
     try {
       token =
         window.localStorage.getItem('token') ||
         window.localStorage.getItem('himalaya_token') ||
-        window.sessionStorage.getItem('token');
+        window.sessionStorage.getItem('token') ||
+        readCookieValue('accessToken') ||
+        readCookieValue('token') ||
+        readCookieValue('himalaya_token');
       if (!token) {
         const rawAuth = window.localStorage.getItem('auth-storage');
         if (rawAuth) {
@@ -91,9 +99,10 @@ async function performBackendFetch<T = unknown>(
     }
   }
 
-  // If 401 — check whether the session was explicitly revoked before attempting silent refresh
+  // If 401 — attempt silent 30-day session recovery first before ever logging out
   let sessionConfirmedValid = false;
   if (res.status === 401) {
+    let accountDisabled = false;
     let forceRevoked = false;
     let revokedMsg = '';
     try {
@@ -101,14 +110,16 @@ async function performBackendFetch<T = unknown>(
       const bodyJson = await cloned.json();
       const errCode = bodyJson?.error?.code || bodyJson?.code || '';
       revokedMsg = bodyJson?.error?.message || bodyJson?.message || '';
-      if (errCode === 'SESSION_REVOKED' || errCode === 'ACCOUNT_DISABLED') {
+      if (errCode === 'ACCOUNT_DISABLED') {
+        accountDisabled = true;
+      } else if (errCode === 'SESSION_REVOKED') {
         forceRevoked = true;
       }
     } catch {
       // ignore non-JSON body
     }
 
-    if (forceRevoked) {
+    if (accountDisabled) {
       readCache.clear();
       pendingReads.clear();
       useAuthStore.getState().logout?.();
@@ -119,6 +130,8 @@ async function performBackendFetch<T = unknown>(
         window.location.href = query;
       }
     } else {
+      // Always try restoring the active 30-day session first (handles stale tabs & APK wake-ups;
+      // if Super Admin genuinely revoked the session in DB, this probe returns 'unauthenticated' immediately).
       const refreshStatus = await tryRefreshTokenDetailed();
       if (refreshStatus === 'refreshed') {
         sessionConfirmedValid = true;
@@ -129,22 +142,31 @@ async function performBackendFetch<T = unknown>(
         }
         res = await fetch(targetUrl, retryOpts);
       } else if (refreshStatus === 'transient_error') {
-        // Never wipe a saved 30-day login during a brief server restart or network blip
+        // Never wipe a saved 30-day login during a brief server restart, 429, or Android Doze blip
         const err = new Error('Temporary connection interruption. Please retry in a moment.') as Error & { status?: number };
         err.status = 503;
         throw err;
+      } else if (forceRevoked) {
+        readCache.clear();
+        pendingReads.clear();
+        useAuthStore.getState().logout?.();
+        if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
+          const query = revokedMsg
+            ? `/login?reason=session_revoked&msg=${encodeURIComponent(revokedMsg)}`
+            : '/login?reason=session_revoked';
+          window.location.href = query;
+        }
       }
     }
   }
 
-  // Only force logout if BOTH the request AND the 30-day session refresh explicitly failed with 401.
-  // If session refresh JUST succeeded, a 401 on a specific endpoint is a scoping/endpoint error — never auto-logout!
+  // Only redirect to clean /login if BOTH the request AND 30-day session recovery explicitly failed.
   if (res.status === 401 && !sessionConfirmedValid) {
     readCache.clear();
     pendingReads.clear();
     useAuthStore.getState().logout?.();
     if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-      window.location.href = '/login?reason=session_expired';
+      window.location.href = '/login';
     }
   }
 

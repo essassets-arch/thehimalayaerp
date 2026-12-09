@@ -208,17 +208,23 @@ export class SessionSecurityService {
           select: { id: true, revokedAt: true, expiresAt: true },
         });
 
-        const isRevoked =
-          !dbSession ||
-          Boolean(dbSession.revokedAt) ||
-          dbSession.expiresAt.getTime() <= now;
+        const explicitlyRevoked = Boolean(dbSession?.revokedAt);
+        const isExpiredOrMissing =
+          !dbSession || dbSession.expiresAt.getTime() <= now;
+        const isRevoked = explicitlyRevoked || isExpiredOrMissing;
 
         this.sessionDbCache.set(sessionId, { revoked: isRevoked, checkedAt: now });
-        if (isRevoked) {
+        if (explicitlyRevoked) {
           this.revokedSessionIds.set(sessionId, now);
           throw new UnauthorizedException({
             code: 'SESSION_REVOKED',
-            message: 'Your session was terminated or has expired. Please sign in again.',
+            message: 'Your session was terminated. Please sign in again.',
+          });
+        }
+        if (isExpiredOrMissing) {
+          throw new UnauthorizedException({
+            code: 'SESSION_EXPIRED',
+            message: 'Session refresh required.',
           });
         }
       } else if (cachedSess.revoked) {

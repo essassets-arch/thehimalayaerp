@@ -83,6 +83,14 @@ export async function POST(request: Request) {
           maxAge,
           expires,
         });
+        nextResponse.cookies.set('himalaya_refresh_token', newRefreshToken, {
+          path: '/',
+          httpOnly: false,
+          secure: isSecure,
+          sameSite: 'lax',
+          maxAge,
+          expires,
+        });
       }
       if (newToken) {
         nextResponse.cookies.set('accessToken', newToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });

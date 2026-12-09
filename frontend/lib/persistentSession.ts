@@ -173,15 +173,17 @@ async function clearCacheStorage(): Promise<void> {
 
 /**
  * Mirror the 30-day session to localStorage, cookies, IndexedDB, and Cache Storage.
+ * Returns a Promise that resolves once IndexedDB and Cache Storage flush (or after 400ms max)
+ * so callers like login/page.tsx can await disk commit before hard navigation on Android APK.
  */
 export function savePersistentSession(input: {
   accessToken: string;
   refreshToken?: string | null;
   user?: any;
   role?: string | null;
-}): void {
+}): Promise<void> {
   if (typeof window === 'undefined' || !input.accessToken || input.accessToken.startsWith('demo-token-')) {
-    return;
+    return Promise.resolve();
   }
 
   const record: PersistedSessionRecord = {
@@ -215,8 +217,15 @@ export function savePersistentSession(input: {
   } catch {}
 
   // Flush asynchronously to IndexedDB & Cache API (survives Android WebView kills)
-  void writeToIndexedDb(record);
-  void writeToCacheStorage(record);
+  const flushPromise = Promise.allSettled([
+    writeToIndexedDb(record),
+    writeToCacheStorage(record),
+  ]).then(() => undefined);
+
+  return Promise.race([
+    flushPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, 400)),
+  ]);
 }
 
 /**
@@ -247,7 +256,10 @@ export async function loadPersistentSession(): Promise<PersistedSessionRecord | 
 
   let role: string | null = user?.role || readCookieValue('role') || null;
 
-  if (accessToken && !accessToken.startsWith('demo-token-') && (refreshToken || user)) {
+  // Fast-path ONLY when ALL 3 pieces (accessToken + refreshToken + user) are already present.
+  // If refreshToken (or user/accessToken) is missing from localStorage/cookies, ALWAYS check
+  // IndexedDB and Cache Storage so we never drop a saved 30-day refreshToken!
+  if (accessToken && !accessToken.startsWith('demo-token-') && refreshToken && user) {
     return { accessToken, refreshToken, user, role, savedAt: Date.now() };
   }
 
@@ -255,16 +267,22 @@ export async function loadPersistentSession(): Promise<PersistedSessionRecord | 
   const idbRecord = await readFromIndexedDb();
   if (idbRecord && (idbRecord.accessToken || idbRecord.refreshToken)) {
     const merged: PersistedSessionRecord = {
-      accessToken: idbRecord.accessToken || accessToken || '',
-      refreshToken: idbRecord.refreshToken || refreshToken || null,
-      user: idbRecord.user || user || null,
-      role: idbRecord.role || role || null,
+      accessToken: (accessToken && !accessToken.startsWith('demo-token-') ? accessToken : null) || idbRecord.accessToken || '',
+      refreshToken: refreshToken || idbRecord.refreshToken || null,
+      user: user || idbRecord.user || null,
+      role: role || idbRecord.role || null,
       savedAt: idbRecord.savedAt || Date.now(),
     };
-    if (merged.accessToken && !merged.accessToken.startsWith('demo-token-')) {
+    if ((merged.accessToken && !merged.accessToken.startsWith('demo-token-')) || merged.refreshToken) {
       // Re-hydrate localStorage & cookies immediately
-      savePersistentSession(merged);
-      return merged;
+      if (merged.accessToken) void savePersistentSession(merged);
+      if (merged.accessToken && merged.refreshToken && merged.user) {
+        return merged;
+      }
+      accessToken = merged.accessToken || accessToken;
+      refreshToken = merged.refreshToken || refreshToken;
+      user = merged.user || user;
+      role = merged.role || role;
     }
   }
 
@@ -272,14 +290,14 @@ export async function loadPersistentSession(): Promise<PersistedSessionRecord | 
   const cacheRecord = await readFromCacheStorage();
   if (cacheRecord && (cacheRecord.accessToken || cacheRecord.refreshToken)) {
     const merged: PersistedSessionRecord = {
-      accessToken: cacheRecord.accessToken || accessToken || '',
-      refreshToken: cacheRecord.refreshToken || refreshToken || null,
-      user: cacheRecord.user || user || null,
-      role: cacheRecord.role || role || null,
+      accessToken: (accessToken && !accessToken.startsWith('demo-token-') ? accessToken : null) || cacheRecord.accessToken || '',
+      refreshToken: refreshToken || cacheRecord.refreshToken || null,
+      user: user || cacheRecord.user || null,
+      role: role || cacheRecord.role || null,
       savedAt: cacheRecord.savedAt || Date.now(),
     };
-    if (merged.accessToken && !merged.accessToken.startsWith('demo-token-')) {
-      savePersistentSession(merged);
+    if ((merged.accessToken && !merged.accessToken.startsWith('demo-token-')) || merged.refreshToken) {
+      if (merged.accessToken) void savePersistentSession(merged);
       return merged;
     }
   }
@@ -318,75 +336,88 @@ export type SessionProbeResult =
   | { status: 'unauthenticated' }
   | { status: 'network_error' };
 
+let inflightProbePromise: Promise<SessionProbeResult> | null = null;
+
 /**
- * Probes GET /api/backend/auth/session with retry on Android Doze wake-up network blips.
- * Never returns 'unauthenticated' on a network failure or 5xx error!
+ * Probes GET /api/backend/auth/session with a shared global mutex & retry on Android Doze wake-up.
+ * Never returns 'unauthenticated' on a network failure, 429 rate-limit, 408 timeout, or 5xx error!
  */
-export async function probeServerSessionWithRetry(params?: {
+export function probeServerSessionWithRetry(params?: {
   accessToken?: string | null;
   refreshToken?: string | null;
   retries?: number;
 }): Promise<SessionProbeResult> {
-  const maxAttempts = (params?.retries ?? 2) + 1;
-  const savedRefresh =
-    params?.refreshToken ||
-    (typeof window !== 'undefined'
-      ? localStorage.getItem('himalaya_refresh_token') || readCookieValue('himalaya_refresh_token')
-      : null);
-  const savedAccess =
-    params?.accessToken ||
-    (typeof window !== 'undefined'
-      ? localStorage.getItem('token') || localStorage.getItem('himalaya_token') || readCookieValue('accessToken')
-      : null);
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      const headers: Record<string, string> = {};
-      if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
-      if (savedAccess && !savedAccess.startsWith('demo-token-')) {
-        headers['Authorization'] = `Bearer ${savedAccess}`;
-      }
-
-      const res = await fetch('/api/backend/auth/session', {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-        cache: 'no-store',
-      });
-
-      if (res.ok) {
-        const json = await res.json().catch(() => null);
-        const data = json?.data || json || {};
-        if (data.authenticated && data.accessToken && !data.accessToken.startsWith('demo-token-')) {
-          return {
-            status: 'authenticated',
-            accessToken: data.accessToken,
-            refreshToken: data.refreshToken || savedRefresh || null,
-            user: data.user || null,
-          };
-        }
-        return { status: 'unauthenticated' };
-      }
-
-      // Retry transient 5xx (e.g. backend restarting)
-      if (res.status >= 500 && attempt < maxAttempts - 1) {
-        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-        continue;
-      }
-
-      if (res.status >= 500) {
-        return { status: 'network_error' };
-      }
-
-      return { status: 'unauthenticated' };
-    } catch {
-      if (attempt < maxAttempts - 1) {
-        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-        continue;
-      }
-      return { status: 'network_error' };
-    }
+  if (inflightProbePromise) {
+    return inflightProbePromise;
   }
 
-  return { status: 'network_error' };
+  inflightProbePromise = (async (): Promise<SessionProbeResult> => {
+    const maxAttempts = (params?.retries ?? 2) + 1;
+    const savedRefresh =
+      params?.refreshToken ||
+      (typeof window !== 'undefined'
+        ? localStorage.getItem('himalaya_refresh_token') || readCookieValue('himalaya_refresh_token')
+        : null);
+    const savedAccess =
+      params?.accessToken ||
+      (typeof window !== 'undefined'
+        ? localStorage.getItem('token') || localStorage.getItem('himalaya_token') || readCookieValue('accessToken')
+        : null);
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const headers: Record<string, string> = {};
+        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
+        if (savedAccess && !savedAccess.startsWith('demo-token-')) {
+          headers['Authorization'] = `Bearer ${savedAccess}`;
+        }
+
+        const res = await fetch('/api/backend/auth/session', {
+          method: 'GET',
+          headers,
+          credentials: 'include',
+          cache: 'no-store',
+        });
+
+        if (res.ok) {
+          const json = await res.json().catch(() => null);
+          const data = json?.data || json || {};
+          if (data.authenticated && data.accessToken && !data.accessToken.startsWith('demo-token-')) {
+            return {
+              status: 'authenticated',
+              accessToken: data.accessToken,
+              refreshToken: data.refreshToken || savedRefresh || null,
+              user: data.user || null,
+            };
+          }
+          return { status: 'unauthenticated' };
+        }
+
+        // Retry transient 5xx, 429 (rate-limit), and 408 (timeout) — NEVER treat as logged out!
+        const isTransient = res.status >= 500 || res.status === 429 || res.status === 408;
+        if (isTransient && attempt < maxAttempts - 1) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          continue;
+        }
+
+        if (isTransient) {
+          return { status: 'network_error' };
+        }
+
+        return { status: 'unauthenticated' };
+      } catch {
+        if (attempt < maxAttempts - 1) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          continue;
+        }
+        return { status: 'network_error' };
+      }
+    }
+
+    return { status: 'network_error' };
+  })().finally(() => {
+    inflightProbePromise = null;
+  });
+
+  return inflightProbePromise;
 }

@@ -14,8 +14,15 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
     const req = context.switchToHttp().getRequest<Request>();
     const url = req?.url || '';
 
-    // Skip health checks and metric scrapes
-    if (url.includes('/health') || url.includes('/metrics')) {
+    // Skip health checks, metric scrapes, and read-only session restoration checks
+    // (multiple phones on office Wi-Fi / carrier NAT share one IP on @Public() routes;
+    // throttling /auth/session with 429 would falsely log out active users).
+    // Note: /auth/login remains strictly rate-limited against brute-force attacks.
+    if (
+      url.includes('/health') ||
+      url.includes('/metrics') ||
+      url.includes('/auth/session')
+    ) {
       return true;
     }
 

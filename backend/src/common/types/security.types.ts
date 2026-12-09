@@ -7,6 +7,7 @@ export interface JwtPayload {
   roleName: string;
   companyId: string;
   permissions: string[];
+  sid?: string;
   iat?: number;
   exp?: number;
 }

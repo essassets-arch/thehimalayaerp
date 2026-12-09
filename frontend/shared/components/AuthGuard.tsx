@@ -15,7 +15,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import { loadPersistentSession, probeServerSessionWithRetry } from '@/lib/persistentSession';
+import { loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
 
 /** 
  * Maps route prefixes → roles that are allowed.
@@ -100,6 +100,14 @@ export default function AuthGuard({ children }: AuthGuardProps) {
           } else if (!accessToken) {
             setAccessToken(effectiveToken);
           }
+        } else {
+          // Ensure already-hydrated sessions are mirrored to IndexedDB + Cache Storage on Android APK
+          void savePersistentSession({
+            accessToken: effectiveToken,
+            refreshToken: savedRefresh,
+            user: effectiveUser,
+            role: role || persisted?.role,
+          });
         }
         if (!cancelled) setStatus('allowed');
         return;

@@ -47,10 +47,13 @@ export async function POST(request: Request) {
     // Always return a clean success response and expire all auth cookies
     const nextResponse = NextResponse.json({ success: true }, { status: 200 });
 
+    const proto = request.headers.get('x-forwarded-proto') || (request.url.startsWith('https://') ? 'https' : 'http');
+    const isSecure = process.env.NODE_ENV === 'production' && proto === 'https';
+
     const cookiesToClear = ['accessToken', 'token', 'himalaya_token', 'himalaya_refresh_token', 'refreshToken', 'role', 'erpUser'];
     cookiesToClear.forEach((name) => {
-      nextResponse.cookies.set(name, '', { path: '/', expires: new Date(0), maxAge: 0, sameSite: 'lax' });
-      nextResponse.cookies.set(name, '', { path: '/auth/refresh', expires: new Date(0), maxAge: 0, sameSite: 'lax' });
+      nextResponse.cookies.set(name, '', { path: '/', expires: new Date(0), maxAge: 0, sameSite: 'lax', secure: isSecure });
+      nextResponse.cookies.set(name, '', { path: '/auth/refresh', expires: new Date(0), maxAge: 0, sameSite: 'lax', secure: isSecure });
     });
 
     return nextResponse;
