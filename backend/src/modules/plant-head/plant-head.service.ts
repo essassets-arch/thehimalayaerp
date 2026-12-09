@@ -4817,11 +4817,14 @@ export class PlantHeadService {
         customer: true,
         salesExecutive: { select: { id: true, name: true, email: true } },
         quotation: {
-          include: {
-            items: true,
+          select: {
+            id: true,
+            quotationNumber: true,
             salesExecutive: { select: { id: true, name: true, email: true } },
             lead: {
-              include: {
+              select: {
+                companyName: true,
+                projectName: true,
                 salesExecutive: { select: { id: true, name: true, email: true } },
               },
             },
@@ -4834,16 +4837,6 @@ export class PlantHeadService {
           take: 1,
           include: { workOrders: true },
         },
-        dispatches: {
-          include: { items: true },
-          orderBy: { updatedAt: 'desc' },
-        },
-        returns: { include: { items: true }, orderBy: { requestedAt: 'desc' } },
-        replacementRequests: {
-          include: { items: true },
-          orderBy: { requestedAt: 'desc' },
-        },
-        customerPayments: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -4891,11 +4884,14 @@ export class PlantHeadService {
         customer: true,
         salesExecutive: { select: { id: true, name: true, email: true } },
         quotation: {
-          include: {
-            items: true,
+          select: {
+            id: true,
+            quotationNumber: true,
             salesExecutive: { select: { id: true, name: true, email: true } },
             lead: {
-              include: {
+              select: {
+                companyName: true,
+                projectName: true,
                 salesExecutive: { select: { id: true, name: true, email: true } },
               },
             },
@@ -4908,16 +4904,6 @@ export class PlantHeadService {
           take: 1,
           include: { workOrders: true },
         },
-        dispatches: {
-          include: { items: true },
-          orderBy: { updatedAt: 'desc' },
-        },
-        returns: { include: { items: true }, orderBy: { requestedAt: 'desc' } },
-        replacementRequests: {
-          include: { items: true },
-          orderBy: { requestedAt: 'desc' },
-        },
-        customerPayments: true,
       },
       orderBy: { createdAt: 'desc' },
     });
@@ -5288,28 +5274,50 @@ export class PlantHeadService {
   private async getFulfillmentData(orders: any[]) {
     const allItemIds = orders.flatMap((o) => o.items?.map((i) => i.id) || []);
     const allProductIds = Array.from(
-      new Set(orders.flatMap((o) => o.items?.map((i) => i.productId) || [])),
+      new Set(
+        orders
+          .flatMap((o) => o.items?.map((i) => i.productId) || [])
+          .filter(Boolean),
+      ),
     );
 
-    const fgRecords = await this.prisma.finishedGoods.findMany({
-      where: {
-        productId: { in: allProductIds },
-      },
-    });
-
-    const dispatchItems = await this.prisma.dispatchItem.findMany({
-      where: {
-        salesOrderItemId: { in: allItemIds },
-      },
-    });
-
-    const allocations = await this.prisma.salesOrderAllocation.findMany({
-      where: {
-        salesOrderItemId: { in: allItemIds },
-      },
-    });
-
     const fgMap = new Map<string, number>();
+    const dispatchMap = new Map<string, number>();
+    const allocationMap = new Map<
+      string,
+      { reserved: number; production: number }
+    >();
+
+    if (allItemIds.length === 0 && allProductIds.length === 0) {
+      return { fgMap, dispatchMap, allocationMap };
+    }
+
+    const [fgRecords, dispatchItems, allocations] = await Promise.all([
+      allProductIds.length > 0
+        ? this.prisma.finishedGoods.findMany({
+            where: { productId: { in: allProductIds } },
+            select: { productId: true, availableQuantity: true },
+          })
+        : Promise.resolve([]),
+      allItemIds.length > 0
+        ? this.prisma.dispatchItem.findMany({
+            where: { salesOrderItemId: { in: allItemIds } },
+            select: { salesOrderItemId: true, quantity: true },
+          })
+        : Promise.resolve([]),
+      allItemIds.length > 0
+        ? this.prisma.salesOrderAllocation.findMany({
+            where: { salesOrderItemId: { in: allItemIds } },
+            select: {
+              salesOrderItemId: true,
+              allocationType: true,
+              reservedQuantity: true,
+              productionQuantity: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
     for (const fg of fgRecords) {
       fgMap.set(
         fg.productId,
@@ -5317,7 +5325,6 @@ export class PlantHeadService {
       );
     }
 
-    const dispatchMap = new Map<string, number>();
     for (const d of dispatchItems) {
       dispatchMap.set(
         d.salesOrderItemId,
@@ -5325,10 +5332,6 @@ export class PlantHeadService {
       );
     }
 
-    const allocationMap = new Map<
-      string,
-      { reserved: number; production: number }
-    >();
     for (const a of allocations) {
       const current = allocationMap.get(a.salesOrderItemId) || {
         reserved: 0,

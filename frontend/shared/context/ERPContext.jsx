@@ -629,9 +629,11 @@ export const ERPProvider = ({ children }) => {
   const userRoleStr = String(currentUser?.role || '').toLowerCase();
   const isSalesOrAdmin = userRoleStr.includes('sales') || userRoleStr.includes('admin') || userRoleStr.includes('super');
   const isDispatchUser = userRoleStr.includes('dispatch');
+  const isPlantHeadUser = userRoleStr.includes('plant_head') || userRoleStr.includes('plant head') || userRoleStr.includes('plant-head');
   // Preload only for roles/permissions that actively consume SalesBackendContext salesOrders.
-  // Exclude dispatch users since the Dispatch 1 & 2 portals use dedicated logistics endpoints.
-  const shouldLoadSalesOrders = Boolean(currentUser) && !isDispatchUser && [
+  // Exclude dispatch & plant-head users since they use dedicated fast backend endpoints
+  // (/logistics/dispatches, /plant-head/incoming-orders, /plant-head/planning).
+  const shouldLoadSalesOrders = Boolean(currentUser) && !isDispatchUser && !isPlantHeadUser && [
     'sales.orders.read',
     'production.workorder.read',
     'production.work_orders.manage',

@@ -33,10 +33,11 @@ type StatusInput = {
 };
 const key = ['material-requests'];
 
-export function useMaterialRequests() {
+export function useMaterialRequests(enabled = true) {
   return useQuery<MaterialRequestRecord[]>({
     queryKey: key,
     queryFn: () => backendFetch('/api/backend/material-requests'),
+    enabled,
   });
 }
 

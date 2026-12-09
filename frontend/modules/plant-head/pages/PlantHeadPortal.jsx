@@ -324,7 +324,6 @@ export default function PlantHeadPortal({ overrideView } = {}) {
   const orderNoParam = searchParams.get('orderNo');
 
   const { state, dispatch, syncData } = useERP();
-  const { data: persistedMaterialRequests = [] } = useMaterialRequests();
   const { salesOrders: backendSalesOrders, loadSalesOrders } = useSalesBackend();
   const { user } = useAuth();
   const canReadSalesOrders =
@@ -373,8 +372,15 @@ export default function PlantHeadPortal({ overrideView } = {}) {
     return '';
   }, [view, location.pathname]);
 
+  // Only fetch material requests on views that actually render them (keeps incoming-orders & planning fast)
+  const needsMaterialRequests = currentView === 'material-approvals' || currentView === 'dashboard';
+  const { data: persistedMaterialRequests = [] } = useMaterialRequests(needsMaterialRequests);
 
+  // Only run heavy company-wide analytics queries on analytics/dashboard/report views — NEVER on incoming-orders or planning!
+  const needsAnalyticsView = ['dashboard', 'production-analytics', 'material-analytics', 'reports', 'daily-summary'].includes(currentView);
   useEffect(() => {
+    if (!needsAnalyticsView) return;
+    let cancelled = false;
     const fetchAnalytics = async () => {
       setIsLoadingAnalytics(true);
       try {
@@ -387,6 +393,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
           apiClient.get(`/plant-head/overview/departments`)
         ]);
 
+        if (cancelled) return;
         if (dbRes.success) setDashboardData(dbRes.data);
         if (prodRes.success) setProductionAnalyticsData(prodRes.data);
         if (matRes.success) setMaterialAnalyticsData(matRes.data);
@@ -394,12 +401,13 @@ export default function PlantHeadPortal({ overrideView } = {}) {
       } catch (err) {
         console.error("Error fetching plant head analytics:", err);
       } finally {
-        setIsLoadingAnalytics(false);
+        if (!cancelled) setIsLoadingAnalytics(false);
       }
     };
 
     fetchAnalytics();
-  }, [globalDateFilter, customStartDate, customEndDate]);
+    return () => { cancelled = true; };
+  }, [needsAnalyticsView, globalDateFilter, customStartDate, customEndDate]);
 
 
 
@@ -413,7 +421,9 @@ export default function PlantHeadPortal({ overrideView } = {}) {
   const [directQCFailures, setDirectQCFailures] = useState([]);
   const [backendUsersMap, setBackendUsersMap] = useState({});
 
+  // Only fetch full user list on views that need it (incoming-orders & planning already include salesExecutive from backend)
   useEffect(() => {
+    if (currentView === 'incoming-orders' || currentView === 'planning') return;
     backendFetch('/api/backend/users')
       .then(res => {
         const list = Array.isArray(res) ? res : (res?.data || []);
@@ -427,7 +437,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
         }
       })
       .catch(() => { });
-  }, []);
+  }, [currentView]);
 
   useEffect(() => {
     if (currentView === 'raw-inventory') {
@@ -470,59 +480,71 @@ export default function PlantHeadPortal({ overrideView } = {}) {
     }
   };
 
-  const fetchDirectPlantHeadOrders = useCallback(async () => {
+  const [directOrdersLoading, setDirectOrdersLoading] = useState(false);
+
+  const fetchDirectPlantHeadOrders = useCallback(async (targetView) => {
+    const viewToFetch = targetView || currentView;
+    const endpoint =
+      viewToFetch === 'planning'
+        ? '/api/backend/plant-head/planning'
+        : '/api/backend/plant-head/incoming-orders';
+    setDirectOrdersLoading(true);
     try {
-      const [incomingRes, planningRes] = await Promise.allSettled([
-        backendFetch('/api/backend/plant-head/incoming-orders', { cacheTtlMs: 0 }),
-        backendFetch('/api/backend/plant-head/planning', { cacheTtlMs: 0 }),
-      ]);
-      const unwrap = (res) => {
-        if (res.status !== 'fulfilled') return [];
-        const val = res.value;
-        if (Array.isArray(val)) return val;
-        if (Array.isArray(val?.data)) return val.data;
-        return [];
-      };
-      const combined = [...unwrap(incomingRes), ...unwrap(planningRes)];
-      if (combined.length > 0) {
-        const seen = new Set();
-        const deduped = combined.filter((o) => {
-          const key = String(o?.id || o?.orderNumber || o?.orderNo || '');
-          if (!key || seen.has(key)) return false;
-          seen.add(key);
-          return true;
-        });
-        setDirectBackendOrders(deduped);
-      } else {
-        setDirectBackendOrders([]);
-      }
+      const val = await backendFetch(endpoint, { cacheTtlMs: 0 });
+      const list = Array.isArray(val) ? val : Array.isArray(val?.data) ? val.data : [];
+      const seen = new Set();
+      const deduped = list.filter((o) => {
+        const key = String(o?.id || o?.orderNumber || o?.orderNo || '');
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      setDirectBackendOrders(deduped);
     } catch (err) {
       console.error('Failed to fetch Plant Head orders directly', err);
+    } finally {
+      setDirectOrdersLoading(false);
     }
-  }, []);
+  }, [currentView]);
 
   useEffect(() => {
-    if (canReadSalesOrders && (currentView === 'incoming-orders' || currentView === 'planning')) {
-      void fetchDirectPlantHeadOrders();
-      void loadSalesOrders();
-      void fetchWorkOrders();
-    } else if (!canReadSalesOrders) {
+    if (!canReadSalesOrders) {
       setDirectBackendOrders([]);
+      return;
     }
-  }, [canReadSalesOrders, currentView, fetchDirectPlantHeadOrders, loadSalesOrders]);
+    if (currentView === 'incoming-orders') {
+      // Single targeted fast fetch for Incoming Orders (no 500-order scan, no heavy analytics, no work-orders)
+      void fetchDirectPlantHeadOrders('incoming-orders');
+    } else if (currentView === 'planning') {
+      // Only fetch Planning orders + work orders in parallel
+      void fetchDirectPlantHeadOrders('planning');
+      void fetchWorkOrders();
+    }
+  }, [canReadSalesOrders, currentView, fetchDirectPlantHeadOrders]);
 
-  const orders = useMemo(() => [...directBackendOrders, ...(backendSalesOrders || []), ...salesOrdersStore]
-    .filter((order, index, all) =>
-      index === all.findIndex(candidate => String(candidate.orderNo || candidate.orderNumber || candidate.id) === String(order.orderNo || order.orderNumber || order.id))
-    )
-    .filter(order => hasMfgItemsUtil(order) && !isPureTradingOrder(order))
-    .map((order) => {
+  const orders = useMemo(() => {
+    const seen = new Set();
+    const combined = [...directBackendOrders, ...(backendSalesOrders || []), ...salesOrdersStore];
+    const unique = [];
+    for (const order of combined) {
+      const key = String(order.orderNo || order.orderNumber || order.id);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      if (hasMfgItemsUtil(order) && !isPureTradingOrder(order)) {
+        unique.push(order);
+      }
+    }
+    const quotationsList = state.sales?.quotations || [];
+    return unique.map((order) => {
       const quotationRef = order.quotationId || order.quotation_id || order.source_quotation_ref || order.quotationRef;
-      const sourceQuotation = (state.sales?.quotations || []).find((quotation) =>
-        String(quotation.id) === String(quotationRef) || String(quotation.quotationNo) === String(quotationRef)
-      );
+      const sourceQuotation = quotationRef
+        ? quotationsList.find((quotation) =>
+            String(quotation.id) === String(quotationRef) || String(quotation.quotationNo) === String(quotationRef)
+          )
+        : undefined;
       return normalizeIncomingOrder(order, sourceQuotation, backendUsersMap);
-    }), [directBackendOrders, backendSalesOrders, salesOrdersStore, state.sales?.quotations, backendUsersMap]);
+    });
+  }, [directBackendOrders, backendSalesOrders, salesOrdersStore, state.sales?.quotations, backendUsersMap]);
   const mRequests = persistedMaterialRequests;
 
   const [showPlanningModal, setShowPlanningModal] = useState(false);
@@ -1011,11 +1033,10 @@ export default function PlantHeadPortal({ overrideView } = {}) {
             body: { items: planItems },
           });
 
-          await syncData();
-          await fetchPlanningOrders();
-          await fetchWorkOrders();
-          await fetchDirectPlantHeadOrders();
-          await loadSalesOrders();
+          await fetchDirectPlantHeadOrders('planning');
+          void fetchPlanningOrders();
+          void fetchWorkOrders();
+          void syncData();
 
           setShowPlanningModal(false);
           setSelectedOrderForPlanning(null);
@@ -3321,8 +3342,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
           } catch (e) {
             console.warn('Could not sync local store:', e);
           }
-          await fetchDirectPlantHeadOrders();
-          await loadSalesOrders();
+          await fetchDirectPlantHeadOrders('incoming-orders');
         } else {
           useERPStore.getState().acceptOrderByPlantHead(order.id || order.orderNo, { remarks }, user?.name || 'Plant Head');
         }
@@ -3375,8 +3395,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
           } catch (e) {
             console.warn('Could not sync local store:', e);
           }
-          await fetchDirectPlantHeadOrders();
-          await loadSalesOrders();
+          await fetchDirectPlantHeadOrders('incoming-orders');
         } else {
           try {
             useERPStore.getState().rejectOrderByPlantHead?.(order.id || order.orderNo, { remarks }, user?.name || 'Plant Head');
