@@ -8,6 +8,7 @@ import Swal from "sweetalert2";
 
 import { backendFetch } from "@/lib/backendFetch";
 import { filterAndRankBySearch } from "@/shared/utils/smartSearch";
+import PaginationControl from "@/shared/components/PaginationControl";
 import styles from "@/app/(dashboard)/production/all-stock/all-stock.module.css";
 import modalStyles from "@/app/(dashboard)/production/finished-goods/finished-goods.module.css";
 
@@ -1760,83 +1761,37 @@ export default function FinishedGoodsStockView({
         )}
 
         {/* Table Footer / Pagination */}
-        <div className={styles.tableFooter}>
-          <div className={styles.rowsPerPage}>
-            <span>Rows per page:</span>
-            {activeTab === "logs" ? (
-              <select
-                value={logsLimit}
-                onChange={(e) => {
-                  setLogsLimit(Number(e.target.value));
-                  setLogsPage(1);
-                }}
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-            ) : (
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setCurrentPage(1);
-                }}
-              >
-                <option value={10}>10</option>
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-              </select>
-            )}
-          </div>
-
-          <div className={styles.pagination}>
-            <span>
-              Showing{" "}
-              {activeTab === "logs"
-                ? stockLogsTotal > 0 ? (logsPage - 1) * logsLimit + 1 : 0
-                : activeTab === "current"
-                ? allStockServerTotal > 0 ? (currentPage - 1) * pageSize + 1 : 0
-                : historyServerTotal > 0 ? (currentPage - 1) * pageSize + 1 : 0}{" "}
-              to{" "}
-              {activeTab === "logs"
-                ? Math.min(logsPage * logsLimit, stockLogsTotal)
-                : Math.min(
-                    currentPage * pageSize,
-                    activeTab === "current" ? allStockServerTotal : historyServerTotal
-                  )}{" "}
-              of {activeTab === "logs" ? stockLogsTotal : activeTab === "current" ? allStockServerTotal : historyServerTotal} entries
-            </span>
-            <button
-              type="button"
-              onClick={() => {
-                if (activeTab === "logs") {
-                  setLogsPage((p) => Math.max(1, p - 1));
-                } else {
-                  setCurrentPage((p) => Math.max(1, p - 1));
-                }
-              }}
-              disabled={activeTab === "logs" ? logsPage <= 1 : currentPage === 1}
-            >
-              ‹
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (activeTab === "logs") {
-                  setLogsPage((p) => Math.min(stockLogsTotalPages, p + 1));
-                } else {
-                  setCurrentPage((p) => Math.min(totalPages, p + 1));
-                }
-              }}
-              disabled={activeTab === "logs" ? logsPage >= stockLogsTotalPages : currentPage >= totalPages}
-            >
-              ›
-            </button>
-          </div>
-        </div>
+        <PaginationControl
+          currentPage={activeTab === "logs" ? logsPage : currentPage}
+          totalPages={activeTab === "logs" ? stockLogsTotalPages : totalPages}
+          totalItems={
+            activeTab === "logs"
+              ? stockLogsTotal
+              : activeTab === "current"
+              ? allStockServerTotal
+              : historyServerTotal
+          }
+          pageSize={activeTab === "logs" ? logsLimit : pageSize}
+          pageSizeOptions={[10, 25, 50, 100]}
+          themeColor="#2F4375"
+          onPageChange={(page) => {
+            if (activeTab === "logs") {
+              setLogsPage(page);
+            } else {
+              setCurrentPage(page);
+            }
+            if (typeof window !== "undefined") window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+          onPageSizeChange={(newSize) => {
+            if (activeTab === "logs") {
+              setLogsLimit(newSize);
+              setLogsPage(1);
+            } else {
+              setPageSize(newSize);
+              setCurrentPage(1);
+            }
+          }}
+        />
       </div>
 
       {/* ── View Transaction Audit History Modal ── */}

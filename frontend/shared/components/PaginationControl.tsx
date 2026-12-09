@@ -139,8 +139,8 @@ export default function PaginationControl({
         )}
       </div>
 
-      {/* Right: Page Navigation Buttons */}
-      {totalPages > 1 && (
+      {/* Right: Page Navigation Buttons (always visible when entries exist) */}
+      {totalItems > 0 && (
         <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
           {/* First Page */}
           <button

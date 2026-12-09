@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { backendFetch } from '../../../lib/backendFetch';
+import PaginationControl from '../../../shared/components/PaginationControl';
 import Swal from 'sweetalert2';
 import {
   Search,
@@ -53,7 +54,7 @@ export default function DailyReportHistoryView({
   }, [isDispatch, dispatchType]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
-  const [limit] = useState(15);
+  const [limit, setLimit] = useState(15);
   const [totalPages, setTotalPages] = useState(1);
 
   // Modal Detail View
@@ -1985,66 +1986,22 @@ export default function DailyReportHistoryView({
         </div>
 
         {/* PAGINATION FOOTER */}
-        <div style={{
-          padding: '12px 24px',
-          borderTop: '1px solid var(--color-border, #e2e8f0)',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          background: '#fafafa'
-        }}>
-          <div style={{ fontSize: '12px', color: '#64748b', fontWeight: '600' }}>
-            Showing {reports.length} of {total} reports
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setPage(p => Math.max(1, p - 1))}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                color: page <= 1 ? '#cbd5e1' : '#334155',
-                cursor: page <= 1 ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                fontSize: '12px',
-                fontWeight: '700'
-              }}
-            >
-              <ChevronLeft size={14} /> Previous
-            </button>
-
-            <span style={{ fontSize: '12px', fontWeight: '800', color: '#334155' }}>
-              Page {page} of {totalPages}
-            </span>
-
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-              style={{
-                padding: '6px 12px',
-                borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                color: page >= totalPages ? '#cbd5e1' : '#334155',
-                cursor: page >= totalPages ? 'not-allowed' : 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '4px',
-                fontSize: '12px',
-                fontWeight: '700'
-              }}
-            >
-              Next <ChevronRight size={14} />
-            </button>
-          </div>
-        </div>
+        <PaginationControl
+          currentPage={page}
+          totalPages={totalPages}
+          totalItems={total}
+          pageSize={limit}
+          pageSizeOptions={[10, 15, 25, 50, 100]}
+          themeColor={isDispatch && dispatchType === 'DISPATCH_2' ? '#059669' : '#2F4375'}
+          onPageChange={(nextPage) => {
+            setPage(nextPage);
+            if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onPageSizeChange={(newSize) => {
+            setLimit(newSize);
+            setPage(1);
+          }}
+        />
       </div>
 
       {/* REPORT INSPECTION MODAL (READ ONLY) */}

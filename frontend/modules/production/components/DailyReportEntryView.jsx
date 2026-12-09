@@ -37,6 +37,7 @@ import {
 
 import { useQueryClient } from '@tanstack/react-query';
 import { isTradingProduct } from '../../../shared/utils/dispatchCategory';
+import PaginationControl from '../../../shared/components/PaginationControl';
 
 // Helper to parse specifications (Size, Type, Capacity) from product name if not explicitly set
 function parseProductSpecs(name = '') {
@@ -487,6 +488,9 @@ export default function DailyReportEntryView({
   const isReadOnly = status === 'SUBMITTED' || status === 'APPROVED';
 
   // Production Rows
+  const [rowPage, setRowPage] = useState(1);
+  const [rowPageSize, setRowPageSize] = useState(10);
+
   const [rows, setRows] = useState([
     {
       id: 'row-1',
@@ -912,34 +916,47 @@ export default function DailyReportEntryView({
 
   // Add Production Row
   const handleAddRow = () => {
-    setRows(prev => [
-      ...prev,
-      {
-        id: `row-${Date.now()}`,
-        productId: '',
-        size: '',
-        type: '',
-        capacity: '',
-        coverQty: 0,
-        coverUnitWeight: 0,
-        coverWeight: 0,
-        actualCoverWeight: '',
-        frameQty: 0,
-        frameUnitWeight: 0,
-        frameWeight: 0,
-        actualFrameWeight: '',
-        weightOverrideReason: '',
-        setQty: 0,
-        extraCoverQty: 0,
-        extraFrameQty: 0,
-        totalWeight: 0,
-        componentType: 'STANDARD',
-        coversPerSet: null,
-        framesPerSet: null,
-        remarks: ''
+    setRows(prev => {
+      const next = [
+        ...prev,
+        {
+          id: `row-${Date.now()}`,
+          productId: '',
+          size: '',
+          type: '',
+          capacity: '',
+          coverQty: 0,
+          coverUnitWeight: 0,
+          coverWeight: 0,
+          actualCoverWeight: '',
+          frameQty: 0,
+          frameUnitWeight: 0,
+          frameWeight: 0,
+          actualFrameWeight: '',
+          weightOverrideReason: '',
+          setQty: 0,
+          extraCoverQty: 0,
+          extraFrameQty: 0,
+          totalWeight: 0,
+          componentType: 'STANDARD',
+          coversPerSet: null,
+          framesPerSet: null,
+          remarks: ''
+        }
+      ];
+      if (rowPageSize < 99999) {
+        setRowPage(Math.ceil(next.length / rowPageSize) || 1);
       }
-    ]);
+      return next;
+    });
   };
+
+  const totalRowPages = rowPageSize >= 99999 ? 1 : Math.ceil(rows.length / rowPageSize) || 1;
+  const safeRowPage = Math.min(Math.max(1, rowPage), totalRowPages);
+  const rowStartIndex = rowPageSize >= 99999 ? 0 : (safeRowPage - 1) * rowPageSize;
+  const paginatedRows = rowPageSize >= 99999
+    ? rows.map((row, index) => ({ row, index }))
+    : rows.slice(rowStartIndex, rowStartIndex + rowPageSize).map((row, localIdx) => ({ row, index: rowStartIndex + localIdx }));
 
   // Duplicate Row
   const handleDuplicateRow = (index) => {
@@ -2219,7 +2236,7 @@ export default function DailyReportEntryView({
             padding: '16px',
             background: '#F8FAFC'
           }}>
-            {rows.map((row, index) => {
+            {paginatedRows.map(({ row, index }) => {
               const selectedProd = products.find(p => p.id === row.productId);
               return (
                 <div
@@ -2551,7 +2568,7 @@ export default function DailyReportEntryView({
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, index) => (
+                {paginatedRows.map(({ row, index }) => (
                   <tr
                     key={row.id}
                     style={{
@@ -2810,6 +2827,22 @@ export default function DailyReportEntryView({
               </tbody>
             </table>
           </div>
+        )}
+
+        {rows.length > 0 && (
+          <PaginationControl
+            currentPage={safeRowPage}
+            totalPages={totalRowPages}
+            totalItems={rows.length}
+            pageSize={rowPageSize}
+            pageSizeOptions={[10, 25, 50, 100, 'all']}
+            themeColor={isDispatch && dispatchType === 'DISPATCH_2' ? '#059669' : '#2F4375'}
+            onPageChange={(nextPage) => setRowPage(nextPage)}
+            onPageSizeChange={(newSize) => {
+              setRowPageSize(newSize);
+              setRowPage(1);
+            }}
+          />
         )}
 
         {/* ADD ROW & MULTI-PRODUCT BUTTONS */}
