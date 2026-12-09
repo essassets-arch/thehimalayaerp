@@ -349,7 +349,6 @@ export class SamplesService {
             phone: true,
             email: true,
             address: true,
-            detailedItems: true,
             remarks: true,
             salesExecutiveId: true,
             assignedToId: true,
@@ -374,23 +373,47 @@ export class SamplesService {
       orderBy: { createdAt: 'desc' },
     });
 
-    // Batch resolve any unassigned / missing salesExecutive names
+    // Batch resolve any unassigned / missing salesExecutive names & customer records in PARALLEL
     const missingUserIds = new Set<string>();
+    const missingCustomerIds = new Set<string>();
     for (const s of samples) {
       if (!s.salesExecutive && s.salesExecutiveId) missingUserIds.add(s.salesExecutiveId);
       if (s.lead && !s.lead.salesExecutive && s.lead.salesExecutiveId) missingUserIds.add(s.lead.salesExecutiveId);
       if (s.lead?.assignedToId) missingUserIds.add(s.lead.assignedToId);
       if (s.lead?.createdById) missingUserIds.add(s.lead.createdById);
       if (s.createdById) missingUserIds.add(s.createdById);
+      if (!s.customer) {
+        if (s.customerId) missingCustomerIds.add(s.customerId);
+        else if (s.lead?.customerId) missingCustomerIds.add(s.lead.customerId);
+      }
     }
 
-    if (missingUserIds.size > 0) {
-      const users = await this.prisma.user.findMany({
-        where: { id: { in: Array.from(missingUserIds) } },
-        select: { id: true, name: true, email: true },
-      });
-      const userMap = new Map(users.map((u) => [u.id, u]));
+    const [users, customers] = await Promise.all([
+      missingUserIds.size > 0
+        ? this.prisma.user.findMany({
+            where: { id: { in: Array.from(missingUserIds) } },
+            select: { id: true, name: true, email: true },
+          })
+        : Promise.resolve([]),
+      missingCustomerIds.size > 0
+        ? this.prisma.customer.findMany({
+            where: { id: { in: Array.from(missingCustomerIds) } },
+            select: {
+              id: true,
+              companyName: true,
+              customerCode: true,
+              contactPerson: true,
+              phone: true,
+              email: true,
+              shippingAddress: true,
+              billingAddress: true,
+            },
+          })
+        : Promise.resolve([]),
+    ]);
 
+    if (users.length > 0) {
+      const userMap = new Map<string, any>(users.map((u: any): [string, any] => [u.id, u]));
       for (const s of samples) {
         if (!s.salesExecutive) {
           const matchedUser =
@@ -406,30 +429,8 @@ export class SamplesService {
       }
     }
 
-    // Batch resolve any unassigned / missing customer records
-    const missingCustomerIds = new Set<string>();
-    for (const s of samples) {
-      if (!s.customer) {
-        if (s.customerId) missingCustomerIds.add(s.customerId);
-        else if (s.lead?.customerId) missingCustomerIds.add(s.lead.customerId);
-      }
-    }
-
-    if (missingCustomerIds.size > 0) {
-      const customers = await this.prisma.customer.findMany({
-        where: { id: { in: Array.from(missingCustomerIds) } },
-        select: {
-          id: true,
-          companyName: true,
-          customerCode: true,
-          contactPerson: true,
-          phone: true,
-          email: true,
-          shippingAddress: true,
-          billingAddress: true,
-        },
-      });
-      const custMap = new Map(customers.map((c) => [c.id, c]));
+    if (customers.length > 0) {
+      const custMap = new Map<string, any>(customers.map((c: any): [string, any] => [c.id, c]));
       for (const s of samples) {
         if (!s.customer) {
           const matchedCust =
@@ -442,7 +443,27 @@ export class SamplesService {
       }
     }
 
-    return samples;
+    // Strip large inline base64 POD blobs from list responses (loaded lazily via GET /sales/samples/:id on click)
+    return samples.map((s: any) => {
+      const rawPod = s.proofOfDelivery || s.dispatchDetails?.proofOfDelivery || null;
+      const isLargeInline = typeof rawPod === 'string' && rawPod.startsWith('data:') && rawPod.length > 512;
+      if (!isLargeInline) {
+        return {
+          ...s,
+          hasProofOfDelivery: Boolean(rawPod),
+        };
+      }
+      const nextDispatchDetails =
+        s.dispatchDetails && typeof s.dispatchDetails === 'object'
+          ? { ...s.dispatchDetails, proofOfDelivery: undefined }
+          : s.dispatchDetails;
+      return {
+        ...s,
+        proofOfDelivery: null,
+        dispatchDetails: nextDispatchDetails,
+        hasProofOfDelivery: true,
+      };
+    });
   }
 
   async findOne(id: string, companyId: string, userId?: string, role?: string) {
@@ -490,7 +511,6 @@ export class SamplesService {
             phone: true,
             email: true,
             address: true,
-            detailedItems: true,
             remarks: true,
             salesExecutiveId: true,
             assignedToId: true,

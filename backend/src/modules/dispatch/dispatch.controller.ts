@@ -10,12 +10,14 @@ import {
   Body,
   Param,
   Req,
+  Res,
   Query,
   Headers,
   UseInterceptors,
   UploadedFile,
   UnauthorizedException,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { DispatchService } from './dispatch.service';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
@@ -184,6 +186,22 @@ export class DispatchController {
   @RequirePermissions('logistics.dispatches.read')
   async getNextInvoiceNumber() {
     return this.dispatchService.getNextInvoiceNumber();
+  }
+
+  @Get(':id/media/:field')
+  @RequirePermissions('logistics.dispatches.read')
+  async getDispatchMedia(
+    @Param('id') id: string,
+    @Param('field') field: string,
+    @Res() res: Response,
+  ) {
+    const media = await this.dispatchService.getDispatchMedia(id, field);
+    if ('redirectUrl' in media) {
+      return res.redirect(media.redirectUrl);
+    }
+    res.setHeader('Content-Type', media.contentType);
+    res.setHeader('Cache-Control', 'private, max-age=86400');
+    return res.send(media.buffer);
   }
 
   @Get(':id')

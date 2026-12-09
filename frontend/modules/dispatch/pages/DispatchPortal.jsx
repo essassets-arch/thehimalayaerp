@@ -192,6 +192,20 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
   const lastFetchedCatRef = useRef(null);
 
   const fetchDashboardData = async (force = false) => {
+    // Subviews that fetch their own scoped data must NOT trigger redundant dispatches + queue + returns/replacements calls!
+    const selfManagedViews = [
+      'returns',
+      'replacements',
+      'finished-goods',
+      'profile',
+      'daily-report-entry',
+      'daily-report-history',
+      'daily-report-view',
+    ];
+    if (selfManagedViews.includes(currentView)) {
+      return;
+    }
+
     const now = Date.now();
     const catChanged = lastFetchedCatRef.current !== effectiveDispatchCat;
     if (!force && !catChanged && now - lastFetchTimeRef.current < 20000) {
@@ -223,16 +237,15 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
       }
 
       // Lean view-scoped fetches for non-dashboard subviews
-      const needsFinishedGoods = currentView === 'finished-goods';
-      const needsReturns = currentView === 'returns' || currentView === 'dashboard';
-      const needsReplacements = currentView === 'replacements' || currentView === 'history' || currentView === 'dashboard';
+      const needsQueue = currentView !== 'reports' && currentView !== 'history';
+      const needsReplacements = currentView === 'history';
 
       const [dispatchesRes, returnsRes, replacementsRes, finishedGoodsRes, queueRes] = await Promise.allSettled([
-        backendFetch(`/api/backend/logistics/dispatches${catParam ? `${catParam}&limit=100` : '?limit=100'}`, { cacheTtlMs: 15000 }),
-        needsReturns ? backendFetch('/api/backend/sales-returns', { cacheTtlMs: 15000 }) : Promise.resolve([]),
-        needsReplacements ? backendFetch('/api/backend/replacements', { cacheTtlMs: 15000 }) : Promise.resolve([]),
-        needsFinishedGoods ? backendFetch('/api/backend/production/finished-goods?page=1&limit=50', { cacheTtlMs: 15000 }) : Promise.resolve([]),
-        backendFetch(`/api/backend/logistics/dispatches/queue${catParam}`, { cacheTtlMs: 15000 }),
+        backendFetch(`/api/backend/logistics/dispatches${catParam ? `${catParam}&limit=100` : '?limit=100'}`, { cacheTtlMs: force ? 0 : 20000 }),
+        Promise.resolve([]),
+        needsReplacements ? backendFetch('/api/backend/replacements', { cacheTtlMs: force ? 0 : 20000 }) : Promise.resolve([]),
+        Promise.resolve([]),
+        needsQueue ? backendFetch(`/api/backend/logistics/dispatches/queue${catParam}`, { cacheTtlMs: force ? 0 : 20000 }) : Promise.resolve([]),
       ]);
 
       if (dispatchesRes.status === 'fulfilled') {
@@ -298,10 +311,10 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
   const [repDeliverErrors, setRepDeliverErrors] = useState({});
   const [isSubmittingDeliverRep, setIsSubmittingDeliverRep] = useState(false);
 
-  const fetchReplacementDispatches = async () => {
+  const fetchReplacementDispatches = async (force = false) => {
     setReplacementLoading(true);
     try {
-      const records = await backendFetch('/api/backend/replacements');
+      const records = await backendFetch('/api/backend/replacements', { cacheTtlMs: force ? 0 : 20000 });
       setReplacementDispatches((records || [])
         .filter((record) => ['APPROVED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED', 'COMPLETED'].includes(record.status) || ['APPROVED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'IN_TRANSIT', 'DELIVERED'].includes(record.dispatchStatus))
         .map((record) => ({
@@ -337,7 +350,7 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
   const fetchDispatchTargetAchievement = async () => {
     try {
       setLoadingDispatchTarget(true);
-      const res = await backendFetch('/api/backend/dispatch-targets/achievement');
+      const res = await backendFetch('/api/backend/dispatch-targets/achievement', { cacheTtlMs: 30000 });
       const data = res?.data || res;
       if (data) {
         setDispatchTargetAchievement(data);

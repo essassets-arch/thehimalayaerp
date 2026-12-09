@@ -131,11 +131,11 @@ export default function DispatchCustomerComplaints({ portalTitle = 'Dispatch' })
   const fileInputRef = useRef(null);
   const cameraInputRef = useRef(null);
 
-  const fetchComplaints = useCallback(async () => {
+  const fetchComplaints = useCallback(async (force = false) => {
     setLoading(true);
     try {
       const endpoint = activeTab === 'ALL' ? '/dispatch/complaints?all=true' : '/dispatch/complaints';
-      const res = await backendFetch(endpoint);
+      const res = await backendFetch(endpoint, { cacheTtlMs: force ? 0 : 20000 });
       if (Array.isArray(res)) {
         setComplaints(res);
       } else if (res?.data && Array.isArray(res.data)) {

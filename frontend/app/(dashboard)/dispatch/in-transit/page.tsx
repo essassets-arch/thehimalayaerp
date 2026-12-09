@@ -459,9 +459,11 @@ export default function InTransitPage() {
       if (Array.isArray(payload?.data?.data)) return payload.data.data;
       return [];
     },
-    refetchInterval: 30000,
-    staleTime: 15000,
+    refetchInterval: 45000,
+    refetchIntervalInBackground: false,
+    staleTime: 25000,
     refetchOnWindowFocus: false,
+    placeholderData: (prev) => prev,
   });
 
   // Query 2: Delivered History Dispatches — ONLY fetched when user switches to History tab (stops 6.2 MB/30s idle polling!)

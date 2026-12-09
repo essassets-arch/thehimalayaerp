@@ -601,9 +601,11 @@ export default function DeliveryRunPage() {
       if (Array.isArray(payload?.data?.data)) return payload.data.data;
       return [];
     },
-    refetchInterval: 15000,
-    staleTime: 15000,
+    refetchInterval: 45000,
+    refetchIntervalInBackground: false,
+    staleTime: 25000,
     refetchOnWindowFocus: false,
+    placeholderData: (prev) => prev,
   });
 
   // 2. Fetch Delivered History Dispatches — ONLY when user opens the History tab (stops 6.2 MB/30s idle polling!)

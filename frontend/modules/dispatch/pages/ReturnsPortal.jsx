@@ -44,10 +44,10 @@ export default function ReturnsPortal({ overrideBasePath, mode = 'DISPATCH_1' } 
   const [selectedReturnForReceipt, setSelectedReturnForReceipt] = useState(null);
   const [selectedReturnForPickup, setSelectedReturnForPickup] = useState(null);
 
-  const loadRequests = async () => {
+  const loadRequests = async (force = false) => {
     setLoading(true);
     try {
-      setRequests(await backendFetch('/api/backend/sales-returns'));
+      setRequests(await backendFetch('/api/backend/sales-returns', { cacheTtlMs: force ? 0 : 20000 }));
     } catch (error) {
       Swal.fire({ icon: 'error', title: 'Unable to load returns', text: error.message });
     } finally {
@@ -127,7 +127,7 @@ export default function ReturnsPortal({ overrideBasePath, mode = 'DISPATCH_1' } 
       try {
         await backendFetch(`/api/backend/sales-returns/${request.id}/in-transit`, { method: 'PATCH' });
         Swal.fire({ icon: 'success', title: 'Transit Started', timer: 1500, showConfirmButton: false });
-        await loadRequests();
+        await loadRequests(true);
       } catch (err) {
         Swal.fire({ icon: 'error', title: 'Transit Error', text: err?.message || 'Failed to update transit status' });
       }

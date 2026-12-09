@@ -168,7 +168,7 @@ function SampleDispatchListContent() {
     else setRefreshing(true);
 
     try {
-      const res = await backendFetch<any[]>('/api/backend/sales/samples', { cacheTtlMs: 0 });
+      const res = await backendFetch<any[]>('/api/backend/sales/samples', { cacheTtlMs: silent ? 0 : 20000 });
       const dataArray = Array.isArray(res) ? res : (res as any)?.data || [];
 
       const mappedList: SampleDispatchItem[] = [];

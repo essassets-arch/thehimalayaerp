@@ -135,9 +135,52 @@ export class ReplacementsService {
       },
       orderBy: { requestedAt: 'desc' },
       include: {
-        workflowState: true,
-        salesOrder: { include: { customer: true } },
-        items: { include: { product: true, salesOrderItem: true } },
+        workflowState: { select: { id: true, code: true, name: true } },
+        salesOrder: {
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            shippingAddress: true,
+            billingAddress: true,
+            customer: {
+              select: {
+                id: true,
+                companyName: true,
+                contactPerson: true,
+                phone: true,
+                shippingAddress: true,
+                billingAddress: true,
+              },
+            },
+          },
+        },
+        items: {
+          include: {
+            product: {
+              select: {
+                id: true,
+                name: true,
+                sku: true,
+                category: true,
+                productType: true,
+                dispatchCategory: true,
+                isTrading: true,
+                unit: true,
+              },
+            },
+            salesOrderItem: {
+              select: {
+                id: true,
+                productId: true,
+                productNameSnapshot: true,
+                productCodeSnapshot: true,
+                orderedQuantity: true,
+                unit: true,
+              },
+            },
+          },
+        },
       },
     });
   }

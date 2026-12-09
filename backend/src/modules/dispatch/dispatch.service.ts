@@ -54,6 +54,15 @@ const tradingProductFilter = {
 
 @Injectable()
 export class DispatchService {
+  private readonly queueCache = new Map<string, { expiresAt: number; orders: any[]; totalPartialOrders: number; totalRemainingQty: number }>();
+  private readonly summaryCache = new Map<string, { expiresAt: number; payload: any }>();
+  private readonly CACHE_TTL_MS = 12_000;
+
+  private invalidateDispatchCaches() {
+    this.queueCache.clear();
+    this.summaryCache.clear();
+  }
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly workflowService: WorkflowService,
@@ -250,7 +259,16 @@ export class DispatchService {
     return 'Client Order';
   }
 
-  private enrichDispatchCustomer(d: any) {
+  private sanitizeMediaField(dispatchId: string, field: 'pod' | 'deliveryPhoto' | 'signature', value?: string | null): string | null | undefined {
+    if (!value || typeof value !== 'string') return value;
+    // Strip large inline base64 data URIs from list payloads and serve them lazily via the dedicated media endpoint
+    if (value.startsWith('data:') && value.length > 512) {
+      return `/api/backend/logistics/dispatches/${dispatchId}/media/${field}`;
+    }
+    return value;
+  }
+
+  private enrichDispatchCustomer(d: any, stripInlineMedia = false) {
     if (!d) return d;
     const so = d.salesOrder;
     const cust = so?.customer;
@@ -261,8 +279,17 @@ export class DispatchService {
 
     const cleanDeliveryAddress = this.formatAddressValue(d.deliveryAddress) || d.deliveryAddress;
 
+    const mediaOverrides = stripInlineMedia && d.id
+      ? {
+          podUrl: this.sanitizeMediaField(d.id, 'pod', d.podUrl),
+          deliveryPhotoUrl: this.sanitizeMediaField(d.id, 'deliveryPhoto', d.deliveryPhotoUrl),
+          signatureUrl: this.sanitizeMediaField(d.id, 'signature', d.signatureUrl),
+        }
+      : {};
+
     return {
       ...d,
+      ...mediaOverrides,
       customerName: resolvedCustomerName,
       deliveryAddress: cleanDeliveryAddress,
       salesOrder: so
@@ -275,6 +302,42 @@ export class DispatchService {
           }
         : so,
     };
+  }
+
+  async getDispatchMedia(id: string, field: string): Promise<{ buffer: Buffer; contentType: string } | { redirectUrl: string }> {
+    const allowedMap: Record<string, 'podUrl' | 'deliveryPhotoUrl' | 'signatureUrl'> = {
+      pod: 'podUrl',
+      deliveryPhoto: 'deliveryPhotoUrl',
+      signature: 'signatureUrl',
+    };
+    const column = allowedMap[field];
+    if (!column) {
+      throw new NotFoundException('Invalid media field');
+    }
+
+    const row: any = await this.prisma.dispatch.findUnique({
+      where: { id },
+      select: { [column]: true } as any,
+    });
+    const raw: string | null | undefined = row?.[column];
+    if (!raw || typeof raw !== 'string') {
+      throw new NotFoundException('Media not found');
+    }
+
+    if (raw.startsWith('data:')) {
+      const match = raw.match(/^data:([^;,]+)?(?:;base64)?,(.*)$/s);
+      if (!match) {
+        throw new NotFoundException('Invalid media payload');
+      }
+      const contentType = match[1] || 'application/octet-stream';
+      const isBase64 = raw.slice(0, raw.indexOf(',')).includes(';base64');
+      const buffer = isBase64
+        ? Buffer.from(match[2], 'base64')
+        : Buffer.from(decodeURIComponent(match[2]), 'utf8');
+      return { buffer, contentType };
+    }
+
+    return { redirectUrl: raw };
   }
 
   private readonly dispatchListSelect = {
@@ -596,7 +659,7 @@ export class DispatchService {
         this.prisma.dispatch.count({ where }),
       ]);
 
-      const enriched = dispatches.map((d: any) => this.enrichDispatchCustomer(d));
+      const enriched = dispatches.map((d: any) => this.enrichDispatchCustomer(d, true));
       return {
         data: enriched,
         items: enriched,
@@ -616,7 +679,7 @@ export class DispatchService {
       ...(limit ? { take: limit } : {}),
     });
 
-    return dispatches.map((d: any) => this.enrichDispatchCustomer(d));
+    return dispatches.map((d: any) => this.enrichDispatchCustomer(d, true));
   }
 
   async getDashboardSummary(
@@ -627,6 +690,13 @@ export class DispatchService {
   ) {
     const scope = getSalesScope(userId, role, 'Dispatch');
     const { effectiveCat, categoryWhere } = await this.resolveCategoryScope(userId, role, category);
+
+    const scopeKey = scope && Object.keys(scope).length > 0 ? userId || 'scoped' : 'all';
+    const cacheKey = `${companyId || 'default'}:${effectiveCat || category || 'ALL'}:${scopeKey}`;
+    const cachedSummary = this.summaryCache.get(cacheKey);
+    if (cachedSummary && cachedSummary.expiresAt > Date.now()) {
+      return cachedSummary.payload;
+    }
 
     const baseAnd: any[] = [];
     if (scope && Object.keys(scope).length > 0) baseAnd.push(scope);
@@ -640,54 +710,21 @@ export class DispatchService {
       Date.UTC(nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate(), 0, 0, 0, 0) - IST_OFFSET_MS,
     );
 
+    // 1 lightweight scalar scan replaces 5 separate heavy categoryWhere count() queries!
     const [
-      totalDispatches,
-      inTransitCount,
-      deliveredCount,
-      deliveredTodayCount,
-      dispatchedTodayCount,
+      dispatchMetaRows,
       recentDispatches,
       queueResult,
       returnsCount,
       replacementsCount,
     ] = await Promise.all([
-      this.prisma.dispatch.count({ where: baseWhere }),
-      this.prisma.dispatch.count({
-        where: {
-          AND: [
-            baseWhere,
-            { status: { in: ['IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DISPATCHED', 'READY_FOR_PICKUP', 'LOADING_IN_PROGRESS'] } },
-          ],
-        },
-      }),
-      this.prisma.dispatch.count({
-        where: {
-          AND: [
-            baseWhere,
-            { status: { in: ['DELIVERED', 'POD_RECEIVED', 'DISPATCH_CLOSED'] } },
-          ],
-        },
-      }),
-      this.prisma.dispatch.count({
-        where: {
-          AND: [
-            baseWhere,
-            { status: { in: ['DELIVERED', 'POD_RECEIVED', 'DISPATCH_CLOSED'] } },
-            { deliveredAt: { gte: startOfTodayUtc } },
-          ],
-        },
-      }),
-      this.prisma.dispatch.count({
-        where: {
-          AND: [
-            baseWhere,
-            {
-              OR: [
-                { dispatchedAt: { gte: startOfTodayUtc } },
-                { createdAt: { gte: startOfTodayUtc } },
-              ],
-            },
-          ],
+      this.prisma.dispatch.findMany({
+        where: baseWhere,
+        select: {
+          status: true,
+          deliveredAt: true,
+          dispatchedAt: true,
+          createdAt: true,
         },
       }),
       this.prisma.dispatch.findMany({
@@ -710,13 +747,41 @@ export class DispatchService {
         : Promise.resolve(0),
     ]);
 
+    const startOfTodayMs = startOfTodayUtc.getTime();
+    const inTransitStatuses = new Set(['IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DISPATCHED', 'READY_FOR_PICKUP', 'LOADING_IN_PROGRESS']);
+    const deliveredStatuses = new Set(['DELIVERED', 'POD_RECEIVED', 'DISPATCH_CLOSED']);
+
+    let totalDispatches = 0;
+    let inTransitCount = 0;
+    let deliveredCount = 0;
+    let deliveredTodayCount = 0;
+    let dispatchedTodayCount = 0;
+
+    for (const row of dispatchMetaRows as any[]) {
+      totalDispatches++;
+      const st = String(row.status || '');
+      if (inTransitStatuses.has(st)) inTransitCount++;
+      if (deliveredStatuses.has(st)) {
+        deliveredCount++;
+        if (row.deliveredAt && new Date(row.deliveredAt).getTime() >= startOfTodayMs) {
+          deliveredTodayCount++;
+        }
+      }
+      if (
+        (row.dispatchedAt && new Date(row.dispatchedAt).getTime() >= startOfTodayMs) ||
+        (row.createdAt && new Date(row.createdAt).getTime() >= startOfTodayMs)
+      ) {
+        dispatchedTodayCount++;
+      }
+    }
+
     const queueSummary = (queueResult as any)?.summary || {};
     const queueList = Array.isArray(queueResult) ? queueResult : (queueResult as any)?.data || [];
     const pendingQueueCount = Array.isArray(queueResult)
       ? queueResult.length
       : Number((queueResult as any)?.pagination?.total ?? queueSummary.totalOrders ?? 0);
 
-    return {
+    const payload = {
       category: effectiveCat || category || 'ALL',
       counts: {
         totalDispatches,
@@ -730,9 +795,12 @@ export class DispatchService {
         returns: returnsCount,
         replacements: replacementsCount,
       },
-      recentDispatches: recentDispatches.map((d: any) => this.enrichDispatchCustomer(d)),
+      recentDispatches: recentDispatches.map((d: any) => this.enrichDispatchCustomer(d, true)),
       recentQueue: queueList.slice(0, 10),
     };
+
+    this.summaryCache.set(cacheKey, { expiresAt: Date.now() + this.CACHE_TTL_MS, payload });
+    return payload;
   }
 
   async getCreateContext(
@@ -1830,6 +1898,7 @@ export class DispatchService {
         }
       }
 
+      this.invalidateDispatchCaches();
       return result;
     } catch (error: any) {
       console.error('[CREATE DISPATCH ORIGINAL ERROR]', {
@@ -1858,13 +1927,15 @@ export class DispatchService {
       return dispatch;
     }
 
-    return this.prisma.dispatch.update({
+    const updated = await this.prisma.dispatch.update({
       where: { id: dispatch.id },
       data: {
         status: 'OUT_FOR_DELIVERY',
         version: { increment: 1 },
       },
     });
+    this.invalidateDispatchCaches();
+    return updated;
   }
 
   async confirmDelivery(id: string, dto: ConfirmDeliveryDto, userId?: string) {
@@ -2105,6 +2176,7 @@ export class DispatchService {
         .catch(() => {});
     }
 
+    this.invalidateDispatchCaches();
     return deliveryResult;
   }
 
@@ -2415,6 +2487,48 @@ export class DispatchService {
     const isD2User = userCategory === 'D2';
     const isD1User = userCategory === 'D1';
 
+    const queueCacheKey = `${companyId || 'default'}:${userCategory || 'ALL'}:${isSuperAdmin ? 'SA' : 'STD'}`;
+    const cachedQueue = this.queueCache.get(queueCacheKey);
+    if (cachedQueue && cachedQueue.expiresAt > Date.now()) {
+      let cachedOrders = cachedQueue.orders;
+      if (options?.onlyRemaining) {
+        cachedOrders = cachedOrders.filter((o: any) => o.isPartiallyDispatched);
+      }
+      if (options?.search) {
+        const tokens = options.search.toLowerCase().split(/\s+/).filter(Boolean);
+        cachedOrders = cachedOrders.filter((o: any) => {
+          const itemsText = (o.items || [])
+            .map((it: any) => `${it.productName || ''} ${it.productCode || ''} ${it.workOrderNumber || ''}`)
+            .join(' ');
+          const hay = `${o.orderNo || ''} ${o.orderId || ''} ${o.customerName || ''} ${o.salesperson || ''} ${o.deliveryAddress || ''} ${o.workOrderNumber || ''} ${itemsText}`.toLowerCase();
+          return tokens.every((t) => hay.includes(t));
+        });
+      }
+      if (options?.page !== undefined) {
+        const page = Math.max(1, options.page);
+        const limit = options.limit ?? 25;
+        const total = cachedOrders.length;
+        const start = (page - 1) * limit;
+        const paged = cachedOrders.slice(start, start + limit);
+        return {
+          data: paged,
+          items: paged,
+          pagination: {
+            page,
+            limit,
+            total,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
+          },
+          summary: {
+            totalOrders: total,
+            totalPartialOrders: cachedQueue.totalPartialOrders,
+            totalRemainingQty: cachedQueue.totalRemainingQty,
+          },
+        };
+      }
+      return options?.limit ? cachedOrders.slice(0, options.limit) : cachedOrders;
+    }
+
     let soWhereStatus: any = { notIn: ['CANCELLED', 'LOST', 'DRAFT'] };
     let soWhereExtra: any = {};
 
@@ -2467,10 +2581,13 @@ export class DispatchService {
       billingAddress: true,
     };
 
-    // 2. Run all 4 queue source queries in PARALLEL with tight selects
+    // 2. Run queue source queries in PARALLEL with tight selects
+    // Dispatch 2 (Trading) gets 100% of active/confirmed trading orders from readyTradingOrders — skip D1-only factory tables!
     const [allocations, readyWorkOrders, readyFinishedGoods, readyTradingOrders] =
       await Promise.all([
-        this.prisma.salesOrderAllocation
+        isD2User
+          ? Promise.resolve([])
+          : this.prisma.salesOrderAllocation
           .findMany({
             where: {
               allocationType: 'FINISHED_GOODS_RESERVATION',
@@ -2517,7 +2634,9 @@ export class DispatchService {
             console.warn('[getDispatchQueue] allocations query failed:', err);
             return [];
           }),
-        this.prisma.workOrder
+        isD2User
+          ? Promise.resolve([])
+          : this.prisma.workOrder
           .findMany({
             where: {
               AND: [
@@ -2609,7 +2728,9 @@ export class DispatchService {
             console.warn('[getDispatchQueue] Failed to query ready work orders:', woErr);
             return [];
           }),
-        this.prisma.finishedGoods
+        isD2User
+          ? Promise.resolve([])
+          : this.prisma.finishedGoods
           .findMany({
             where: {
               status: 'READY_FOR_DISPATCH',
@@ -2758,16 +2879,20 @@ export class DispatchService {
                   orderedQuantity: true,
                   unit: true,
                   product: { select: leanProductSelect },
-                  workOrders: { select: { id: true, status: true, productionStatus: true } },
+                  ...(!isD2User ? { workOrders: { select: { id: true, status: true, productionStatus: true } } } : {}),
                 },
               },
-              productionPlans: {
-                select: {
-                  id: true,
-                  status: true,
-                  workOrders: { select: { id: true, status: true, productionStatus: true } },
-                },
-              },
+              ...(!isD2User
+                ? {
+                    productionPlans: {
+                      select: {
+                        id: true,
+                        status: true,
+                        workOrders: { select: { id: true, status: true, productionStatus: true } },
+                      },
+                    },
+                  }
+                : {}),
             },
           })
           .catch((soErr) => {
@@ -3224,6 +3349,13 @@ export class DispatchService {
 
     const totalPartialOrders = orders.filter((o: any) => o.isPartiallyDispatched).length;
     const totalRemainingQty = orders.reduce((s: number, o: any) => s + Number(o.remainingQuantity || 0), 0);
+
+    this.queueCache.set(queueCacheKey, {
+      expiresAt: Date.now() + this.CACHE_TTL_MS,
+      orders,
+      totalPartialOrders,
+      totalRemainingQty,
+    });
 
     if (options?.onlyRemaining) {
       orders = orders.filter((o: any) => o.isPartiallyDispatched);
