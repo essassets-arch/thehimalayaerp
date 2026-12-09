@@ -145,6 +145,11 @@ export class SalesController {
     'admin.planthead.read',
     'planthead.read', 
     'plant-head.read',
+    'production.floor.read',
+    'production.plan.read',
+    'production.workorder.read',
+    'production.productionworkflow.read',
+    'production.read',
   )
   async lookupOrder(
     @Query('orderNumber') orderNumber: string,

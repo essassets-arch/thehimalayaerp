@@ -49,7 +49,8 @@ export class ProductionWorkflowController {
       'Expires': '0',
       'Vary': 'Cookie, Authorization',
     });
-    const result = await this.workflowService.getIncomingOrders(tab);
+    const companyId = resolveTenantId(req) || undefined;
+    const result = await this.workflowService.getIncomingOrders(tab, companyId);
     return { success: true, ...result };
   }
 

@@ -695,11 +695,13 @@ export default function ProductionPortal() {
     }
   }, []);
 
-  const loadIncomingOrders = useCallback(async () => {
+  const [processingDecisionId, setProcessingDecisionId] = useState(null);
+
+  const loadIncomingOrders = useCallback(async ({ force = false } = {}) => {
     setLoadingIncomingOrders(true);
     try {
       const res = await backendFetch('/api/backend/production/incoming-orders', {
-        cacheTtlMs: 15_000,
+        cacheTtlMs: force ? 0 : 15_000,
       });
       const pendingItems = Array.isArray(res?.pending)
         ? res.pending
@@ -733,26 +735,21 @@ export default function ProductionPortal() {
   const refreshAllIncoming = useCallback(async () => {
     setLoadingIncomingOrders(true);
     try {
-      await Promise.allSettled([
-        loadIncomingOrders(),
-        loadBackendWorkOrders(),
-        fetchDirectSalesOrders(),
-        typeof syncData === 'function' ? syncData() : Promise.resolve(),
-      ]);
+      await loadIncomingOrders({ force: true });
     } finally {
       setLoadingIncomingOrders(false);
     }
-  }, [loadIncomingOrders, loadBackendWorkOrders, fetchDirectSalesOrders, syncData]);
+  }, [loadIncomingOrders]);
 
   useEffect(() => {
     if (view === 'incoming-orders' || pathname?.includes('/incoming-orders')) {
+      // Single fast authoritative DB fetch (no duplicate work-orders call, no 200-order sales scan!)
       void loadIncomingOrders();
-      void loadBackendWorkOrders();
-      void fetchDirectSalesOrders();
+      return;
     }
-    if (!['dashboard', 'incoming-orders', 'work-orders', 'production-work'].includes(view)) return;
+    if (!['dashboard', 'work-orders', 'production-work'].includes(view)) return;
     void loadBackendWorkOrders();
-  }, [view, pathname, loadIncomingOrders, loadBackendWorkOrders, fetchDirectSalesOrders]);
+  }, [view, pathname, loadIncomingOrders, loadBackendWorkOrders]);
   const [mrStatusFilter, setMrStatusFilter] = useState('All');
 
   const [reworkTab, setReworkTab] = useState('failed-list');
@@ -969,11 +966,14 @@ export default function ProductionPortal() {
   }, [backendWorkOrders]);
 
   const handleBackendIncomingDecision = async (order, action) => {
+    const decisionKey = String(order?.id || order?.orderNo || '');
+    if (processingDecisionId) return;
+
     const isAccept = action === 'ACCEPT';
     const confirmation = await Swal.fire({
       title: isAccept ? 'Accept Incoming Order?' : 'Reject Incoming Order?',
       text: isAccept
-        ? `Accept ${order.orderNo} and store in History as active production?`
+        ? `Accept ${order.orderNo} and move it to active production & History?`
         : `Reject ${order.orderNo}? It will be recorded in History as rejected.`,
       input: isAccept ? undefined : 'textarea',
       inputLabel: isAccept ? undefined : 'Rejection reason',
@@ -986,63 +986,70 @@ export default function ProductionPortal() {
     });
     if (!confirmation.isConfirmed) return;
 
+    setProcessingDecisionId(decisionKey);
     try {
-      const decisionRes = await backendFetch('/api/backend/production/incoming-orders/decision', {
-        method: 'POST',
-        body: {
-          orderId: order.id || order.orderNo,
-          orderNo: order.orderNo,
-          productionPlanId: order.productionPlanId,
-          workOrderIds: order.workOrderIds,
-          action,
-          remarks: isAccept ? 'Accepted by Production' : confirmation.value,
-        },
-      }).catch(err => {
+      let succeeded = false;
+      let primaryError = null;
+      try {
+        await backendFetch('/api/backend/production/incoming-orders/decision', {
+          method: 'POST',
+          body: {
+            orderId: order.id || order.orderNo,
+            orderNo: order.orderNo,
+            productionPlanId: order.productionPlanId,
+            workOrderIds: order.workOrderIds,
+            action,
+            remarks: isAccept ? 'Accepted by Production' : confirmation.value,
+          },
+        });
+        succeeded = true;
+      } catch (err) {
+        primaryError = err;
         console.warn('[Production Incoming Decision API fallback]', err);
-        return null;
-      });
+      }
 
-      // Secondary fallback if specific workOrderIds exist
-      if (!decisionRes && order.workOrderIds && order.workOrderIds.length > 0) {
-        await Promise.all((order.workOrderIds || []).map(workOrderId =>
+      // Secondary fallback ONLY if specific workOrderIds exist
+      if (!succeeded && order.workOrderIds && order.workOrderIds.length > 0) {
+        const results = await Promise.allSettled((order.workOrderIds || []).map(workOrderId =>
           backendFetch(`/api/backend/production/work-orders/${workOrderId}/action`, {
             method: 'POST',
             body: {
               action,
               remarks: isAccept ? 'Accepted by Production' : confirmation.value,
             },
-          }).catch(err => {
-            console.warn('[Production Accept WorkOrder fallback]', err);
           })
         ));
+        succeeded = results.some(r => r.status === 'fulfilled');
       }
 
-      // Also activate/update local ERP store so UI state updates immediately
-      if (order.id) {
+      if (!succeeded) {
+        throw primaryError || new Error('Unable to save decision on server. Please try again.');
+      }
+
+      if (order.id && isAccept) {
         try {
           useERPStore.getState().activateWorkOrder(order.id, user?.name || 'Production');
         } catch { /* ignore if already active */ }
       }
 
-      // Store in accepted history
-      addAcceptedOrderToHistory(order, action, confirmation.value || '');
-
-      await loadIncomingOrders().catch(() => { });
-      await loadBackendWorkOrders().catch(() => { });
-      await syncData().catch(() => { });
+      // Refresh authoritative live state from PostgreSQL immediately
+      await loadIncomingOrders({ force: true });
 
       showToast(
         isAccept
-          ? `Order #${order.orderNo} accepted and stored in History tab!`
-          : `Order #${order.orderNo} rejected and stored in History tab.`
+          ? `Order #${order.orderNo} accepted and moved to History!`
+          : `Order #${order.orderNo} rejected and recorded in History.`
       );
       setIncomingTab('history');
+      setIncomingPage(1);
     } catch (error) {
       Swal.fire({
         icon: 'error',
         title: `${isAccept ? 'Acceptance' : 'Rejection'} Failed`,
         text: error?.message || 'Unable to update the work order.',
       });
+    } finally {
+      setProcessingDecisionId(null);
     }
   };
   const incomingOrders = useMemo(() => {
@@ -2021,115 +2028,25 @@ export default function ProductionPortal() {
   };
 
   const renderIncomingOrders = () => {
-    // ── 1. Build Accepted / Processed History Map ONLY from explicit acceptance or actual production activity ──
-    const historyMap = new Map();
-
-    const isActuallyInProductionOrDone = (st, obj = {}) => {
-      const s = String(st || '').toUpperCase().trim();
-      const producedQty = Number(obj.producedQty || obj.quantityProduced || 0);
-      const hasStarted = Boolean(obj.lastStartedAt || obj.startedAt || obj.notes?.productionLogSaved || producedQty > 0);
-      return (
-        hasStarted ||
-        [
-          'READY',
-          'IN_PROGRESS',
-          'PRODUCTION_STARTED',
-          'RUNNING',
-          'QC_PENDING',
-          'QC_PASSED',
-          'QC_APPROVED',
-          'READY_FOR_DISPATCH',
-          'DISPATCHED',
-          'COMPLETED',
-          'CLOSED',
-          'PLANT_REJECTED',
-          'REJECTED',
-        ].includes(s)
-      );
+    const formatSafeDate = (raw, fallback = 'TBD', opts) => {
+      if (!raw) return fallback;
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return typeof raw === 'string' && raw.trim() ? raw.trim() : fallback;
+      return d.toLocaleDateString('en-GB', opts);
     };
 
-    // A. Add from backend database-verified history (authoritative DB records)
+    // ── 1. Authoritative DB-Backed History & Pending Lists (zero duplicate keys, zero stale localStorage phantoms) ──
+    const historyMap = new Map();
+    const historyLookup = new Set();
+
     (Array.isArray(backendIncomingHistory) ? backendIncomingHistory : []).filter(Boolean).forEach((item) => {
       if (isPureTradingOrder(item) || !hasMfgItemsUtil(item)) return;
       const key = String(item?.orderNo || item?.id || '');
       if (key && !historyMap.has(key)) {
         historyMap.set(key, item);
-      }
-    });
-
-    // B. Add from persistent / user-accepted history (explicitly clicked Accept/Reject in UI)
-    (Array.isArray(acceptedHistory) ? acceptedHistory : []).filter(Boolean).forEach((item) => {
-      if (isPureTradingOrder(item) || !hasMfgItemsUtil(item)) return;
-      const key = String(item?.orderNo || item?.id || '');
-      if (key && !historyMap.has(key)) {
-        historyMap.set(key, item);
-      }
-    });
-
-    // C. Add from backend work orders ONLY IF they have actually started or completed production
-    (Array.isArray(backendWorkOrders) ? backendWorkOrders : []).filter(Boolean).forEach((bwo) => {
-      const salesOrder = bwo.productionPlan?.salesOrder || bwo.salesOrder || {};
-      if (isPureTradingOrder(salesOrder) || isTradingProduct(bwo) || isTradingProduct(bwo.salesOrderItem?.product, bwo.salesOrderItem)) return;
-      const key = String(salesOrder.orderNumber || salesOrder.orderNo || bwo.orderNo || bwo.orderNumber || bwo.id || '');
-      if (!key) return;
-
-      const bwoStatus = String(bwo.workflowState?.code || bwo.status || bwo.productionStatus || '').toUpperCase();
-      const isReject = bwoStatus.includes('REJECT') || bwoStatus.includes('CANCEL');
-      const isStartedOrDone = isActuallyInProductionOrDone(bwoStatus, bwo);
-
-      if (isStartedOrDone && !historyMap.has(key)) {
-        const items = (Array.isArray(salesOrder.items) ? salesOrder.items : []).filter(i => !isTradingProduct(i));
-        const prodName = bwo.salesOrderItem?.product?.name || bwo.salesOrderItem?.productNameSnapshot || bwo.productName || bwo.FinishedGoods?.product?.name || bwo.finishedGoods?.product?.name || (items.length ? items.map(i => i.productName || i.name).filter(Boolean).join(', ') : 'Production Item');
-        const targetQty = Number(bwo.quantity || bwo.targetQuantity || bwo.salesOrderItem?.orderedQuantity || salesOrder.totalQuantity || 0);
-
-        historyMap.set(key, {
-          id: bwo.id || salesOrder.id || key,
-          orderNo: key,
-          customerName: resolveOrderCustomerName(salesOrder) || resolveOrderCustomerName(bwo) || 'N/A',
-          detailedItems: items.length ? items : [{ productName: prodName, quantity: targetQty, unit: bwo.unit || 'Units' }],
-          products: prodName,
-          productInterested: prodName,
-          estimatedQuantity: targetQty,
-          totalQuantity: targetQty,
-          acceptedAt: bwo.updatedAt || bwo.createdAt || salesOrder.updatedAt || new Date().toISOString(),
-          acceptedBy: 'Production Head',
-          decisionStatus: isReject ? 'REJECTED' : 'ACCEPTED',
-          status: bwoStatus || 'IN_PRODUCTION',
-          workflowStatus: bwoStatus || 'IN_PRODUCTION',
-          workOrderId: bwo.id,
-        });
-      }
-    });
-
-    // D. Add from direct backend sales orders ONLY IF explicitly completed/in progress
-    (Array.isArray(directBackendOrders) ? directBackendOrders : []).filter(Boolean).forEach((so) => {
-      if (isPureTradingOrder(so) || !hasMfgItemsUtil(so)) return;
-      const key = String(so?.orderNumber || so?.orderNo || so?.id || '');
-      if (!key) return;
-      const status = String(so?.status || so?.workflowStatus || '').toUpperCase();
-      const isReject = status.includes('REJECT') || status.includes('CANCEL');
-      const isStartedOrDone = isActuallyInProductionOrDone(status, so);
-
-      if (isStartedOrDone && !historyMap.has(key)) {
-        const soItems = (Array.isArray(so?.items) ? so.items.filter(Boolean) : []).filter(i => !isTradingProduct(i));
-        const prodName = soItems.map(i => i.productName || i.name).filter(Boolean).join(', ') || 'Production Item';
-        const qty = soItems.reduce((sum, i) => sum + (Number(i.orderedQuantity || i.quantity || 0)), 0) || so?.totalQuantity || so?.quantity || 1;
-
-        historyMap.set(key, {
-          id: so?.id || key,
-          orderNo: key,
-          customerName: resolveOrderCustomerName(so) || 'N/A',
-          detailedItems: soItems,
-          products: prodName,
-          productInterested: prodName,
-          estimatedQuantity: qty,
-          totalQuantity: qty,
-          acceptedAt: so?.updatedAt || so?.createdAt || new Date().toISOString(),
-          acceptedBy: 'Production Head',
-          decisionStatus: isReject ? 'REJECTED' : 'ACCEPTED',
-          status: status || 'IN_PRODUCTION',
-          workflowStatus: so?.workflowStatus || status || 'IN_PRODUCTION',
-        });
+        historyLookup.add(key);
+        if (item?.id) historyLookup.add(String(item.id));
+        if (item?.orderNo) historyLookup.add(String(item.orderNo));
       }
     });
 
@@ -2139,80 +2056,20 @@ export default function ProductionPortal() {
       return tB - tA;
     });
 
-    // ── 2. Pending Incoming Orders List (strictly unaccepted orders) ──
-    const acceptedKeys = new Set(Array.from(historyMap.keys()));
     const pendingCandidatesMap = new Map();
-
     const pendingSource = Array.isArray(backendIncomingPending) && backendIncomingPending.length > 0
       ? backendIncomingPending
       : backendIncomingList;
 
-    // Source 1: backendIncomingPending (direct from DB)
     (Array.isArray(pendingSource) ? pendingSource : []).filter(Boolean).forEach((row) => {
       if (isPureTradingOrder(row) || !hasMfgItemsUtil(row)) return;
       const itemsList = Array.isArray(row.items || row.detailedItems) ? (row.items || row.detailedItems).filter(Boolean) : [];
       const soItems = itemsList.filter(i => !isTradingProduct(i.product || i, i));
       if (itemsList.length > 0 && soItems.length === 0) return;
       const key = String(row.orderNo || row.id || '');
-      if (key && !acceptedKeys.has(key) && !pendingCandidatesMap.has(key)) {
+      const idStr = row.id ? String(row.id) : '';
+      if (key && !historyLookup.has(key) && (!idStr || !historyLookup.has(idStr)) && !pendingCandidatesMap.has(key)) {
         pendingCandidatesMap.set(key, row);
-      }
-    });
-
-    // Source 2: directBackendOrders not yet in history
-    (Array.isArray(directBackendOrders) ? directBackendOrders : []).filter(Boolean).forEach((so) => {
-      if (isPureTradingOrder(so) || !hasMfgItemsUtil(so)) return;
-      const soStatus = String(so.status || '').toUpperCase();
-      if (['COMPLETED', 'CANCELLED', 'LOST', 'READY_FOR_DISPATCH'].includes(soStatus)) return;
-      const soItems = (Array.isArray(so.items) ? so.items.filter(Boolean) : []).filter(i => !isTradingProduct(i.product || i, i));
-      if (soItems.length === 0) return;
-      const key = String(so.orderNumber || so.orderNo || so.id || '');
-      if (key && !acceptedKeys.has(key) && !pendingCandidatesMap.has(key)) {
-        const prodName = soItems.map(i => i.productName || i.name).filter(Boolean).join(', ') || 'Production Item';
-        const qty = soItems.reduce((sum, i) => sum + Number(i.orderedQuantity || i.quantity || 0), 0) || so.totalQuantity || so.quantity || 1;
-        pendingCandidatesMap.set(key, {
-          id: so.id || key,
-          orderNo: key,
-          customerName: resolveOrderCustomerName(so) || 'N/A',
-          detailedItems: soItems,
-          products: prodName,
-          productInterested: prodName,
-          estimatedQuantity: qty,
-          totalQuantity: qty,
-          targetDate: so.targetDate || so.requiredDeliveryDate || so.requestedDeliveryDate || '',
-          status: so.status || 'PENDING',
-          workflowStatus: so.workflowStatus || so.status || 'PENDING',
-          createdAt: so.createdAt || new Date().toISOString(),
-        });
-      }
-    });
-
-    // Source 3: backendWorkOrders not yet in history
-    (Array.isArray(backendWorkOrders) ? backendWorkOrders : []).filter(Boolean).forEach((bwo) => {
-      const salesOrder = bwo.productionPlan?.salesOrder || bwo.salesOrder || {};
-      if (isPureTradingOrder(salesOrder) || isTradingProduct(bwo) || isTradingProduct(bwo.salesOrderItem?.product, bwo.salesOrderItem)) return;
-      const key = String(salesOrder.orderNumber || salesOrder.orderNo || bwo.orderNo || bwo.orderNumber || bwo.id || '');
-      if (key && !acceptedKeys.has(key) && !pendingCandidatesMap.has(key)) {
-        const items = (Array.isArray(salesOrder.items) ? salesOrder.items : []).filter(i => !isTradingProduct(i));
-        const prodName = bwo.salesOrderItem?.product?.name || bwo.salesOrderItem?.productNameSnapshot || bwo.productName || bwo.FinishedGoods?.product?.name || bwo.finishedGoods?.product?.name || (items.length ? items.map(i => i.productName || i.name).filter(Boolean).join(', ') : 'Production Item');
-        const targetQty = Number(bwo.quantity || bwo.targetQuantity || bwo.salesOrderItem?.orderedQuantity || salesOrder.totalQuantity || 0) || 1;
-        pendingCandidatesMap.set(key, {
-          id: bwo.id || salesOrder.id || key,
-          orderNo: key,
-          customerName: resolveOrderCustomerName(salesOrder) || resolveOrderCustomerName(bwo) || 'N/A',
-          detailedItems: items.length ? items : [{ productName: prodName, quantity: targetQty, unit: bwo.unit || 'Units' }],
-          products: prodName,
-          productInterested: prodName,
-          estimatedQuantity: targetQty,
-          totalQuantity: targetQty,
-          targetDate: bwo.targetDate || salesOrder.requestedDeliveryDate || salesOrder.requiredDeliveryDate || '',
-          status: bwo.status || 'PENDING',
-          workflowStatus: bwo.workflowStatus || bwo.status || 'PENDING',
-          workOrderId: bwo.id,
-          workOrderIds: [bwo.id],
-          hasBackendWorkOrder: true,
-          createdAt: bwo.createdAt || salesOrder.createdAt || new Date().toISOString(),
-        });
       }
     });
 
@@ -2226,7 +2083,7 @@ export default function ProductionPortal() {
       return String(b?.orderNo || b?.id || '').localeCompare(String(a?.orderNo || a?.id || ''));
     });
 
-    // ── 3. Search Filter & Pagination ──
+    // ── 2. Search Filter & Safe Pagination ──
     const filterBySearch = (list) => {
       if (!globalSearch || typeof globalSearch !== 'string' || !globalSearch.trim()) return list || [];
       const q = globalSearch.toLowerCase().trim();
@@ -2244,9 +2101,11 @@ export default function ProductionPortal() {
     const filteredHistory = filterBySearch(historyList);
 
     const activeList = incomingTab === 'pending' ? filteredPending : filteredHistory;
+    const totalIncomingPages = Math.max(1, Math.ceil(activeList.length / incomingPageSize));
+    const safeIncomingPage = Math.min(incomingPage, totalIncomingPages);
     const paginatedData = activeList.slice(
-      (incomingPage - 1) * incomingPageSize,
-      incomingPage * incomingPageSize
+      (safeIncomingPage - 1) * incomingPageSize,
+      safeIncomingPage * incomingPageSize
     );
 
     const renderProductSummary = (row) => {
@@ -2412,8 +2271,10 @@ export default function ProductionPortal() {
                 const customerName = resolveOrderCustomerName(row) || row.customerName || 'N/A';
                 const quantityNeeded = `${row.estimatedQuantity || row.quantity || row.totalQuantity || 0} Units`;
                 const dateDisplay = incomingTab === 'history'
-                  ? (row.acceptedAt ? new Date(row.acceptedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Accepted')
-                  : (row.targetDate ? new Date(row.targetDate).toLocaleDateString('en-GB') : (row.deliveryDate || row.date || 'TBD'));
+                  ? formatSafeDate(row.acceptedAt, 'Accepted', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
+                  : formatSafeDate(row.targetDate || row.deliveryDate || row.date, 'TBD');
+                const rowDecisionKey = String(row.id || row.orderNo || '');
+                const isProcessingThis = processingDecisionId === rowDecisionKey;
                 const isAccepted = incomingTab === 'history' || row.decisionStatus === 'ACCEPTED';
 
                 return (
@@ -2527,29 +2388,36 @@ export default function ProductionPortal() {
                           <>
                             <button
                               type="button"
+                              disabled={Boolean(processingDecisionId)}
                               onClick={() => handleBackendIncomingDecision(row, 'ACCEPT')}
                               style={{
                                 margin: 0,
                                 background: '#16a34a',
                                 color: '#fff',
-                                cursor: 'pointer',
+                                cursor: processingDecisionId ? 'not-allowed' : 'pointer',
+                                opacity: processingDecisionId ? 0.65 : 1,
                                 padding: '6px 12px',
                                 border: 'none',
                                 borderRadius: '6px',
                                 fontSize: '12px',
-                                fontWeight: 'bold'
+                                fontWeight: 'bold',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '4px'
                               }}
                             >
-                              <CheckCircle2 size={12} /> Accept
+                              <CheckCircle2 size={12} /> {isProcessingThis ? 'Saving...' : 'Accept'}
                             </button>
                             <button
                               type="button"
+                              disabled={Boolean(processingDecisionId)}
                               onClick={() => handleBackendIncomingDecision(row, 'REJECT')}
                               style={{
                                 margin: 0,
                                 background: '#ef4444',
                                 color: '#fff',
-                                cursor: 'pointer',
+                                cursor: processingDecisionId ? 'not-allowed' : 'pointer',
+                                opacity: processingDecisionId ? 0.65 : 1,
                                 padding: '6px 12px',
                                 border: 'none',
                                 borderRadius: '6px',
@@ -2590,8 +2458,8 @@ export default function ProductionPortal() {
               })
             )}
             <PaginationControl
-              currentPage={incomingPage}
-              totalPages={Math.ceil(activeList.length / incomingPageSize) || 1}
+              currentPage={safeIncomingPage}
+              totalPages={totalIncomingPages}
               totalItems={activeList.length}
               pageSize={incomingPageSize}
               onPageChange={setIncomingPage}
@@ -2625,7 +2493,7 @@ export default function ProductionPortal() {
                       },
                       { header: 'Product Item', accessor: 'productInterested', render: (row) => renderProductSummary(row) },
                       { header: 'Quantity Needed', accessor: 'estimatedQuantity', render: (row) => `${row.estimatedQuantity || row.quantity || row.totalQuantity || 0} Units` },
-                      { header: 'Target Date', accessor: 'targetDate', render: (row) => row.targetDate ? new Date(row.targetDate).toLocaleDateString('en-GB') : (row.deliveryDate || row.date || 'TBD') }
+                      { header: 'Target Date', accessor: 'targetDate', render: (row) => formatSafeDate(row.targetDate || row.deliveryDate || row.date, 'TBD') }
                     ]
                   : [
                       {
@@ -2652,7 +2520,7 @@ export default function ProductionPortal() {
                       {
                         header: 'Accepted At',
                         accessor: 'acceptedAt',
-                        render: (row) => row.acceptedAt ? new Date(row.acceptedAt).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : 'Accepted'
+                        render: (row) => formatSafeDate(row.acceptedAt, 'Accepted', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
                       },
                       {
                         header: 'Status',
@@ -2738,9 +2606,10 @@ export default function ProductionPortal() {
                     ]
               }
               data={paginatedData}
-              searchQuery={globalSearch}
-              searchField="customer.name"
+              searchQuery=""
               actions={(row) => {
+                const rowDecisionKey = String(row.id || row.orderNo || '');
+                const isProcessingThis = processingDecisionId === rowDecisionKey;
                 if (incomingTab === 'pending') {
                   return (
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -2754,17 +2623,19 @@ export default function ProductionPortal() {
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(processingDecisionId)}
                         onClick={() => handleBackendIncomingDecision(row, 'ACCEPT')}
                         className="btn-small"
-                        style={{ margin: 0, background: '#16a34a', color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '4px' }}
+                        style={{ margin: 0, border: 'none', background: '#16a34a', color: '#fff', cursor: processingDecisionId ? 'not-allowed' : 'pointer', opacity: processingDecisionId ? 0.65 : 1, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
                       >
-                        <CheckCircle2 size={12} /> Accept
+                        <CheckCircle2 size={12} /> {isProcessingThis ? 'Saving...' : 'Accept'}
                       </button>
                       <button
                         type="button"
+                        disabled={Boolean(processingDecisionId)}
                         onClick={() => handleBackendIncomingDecision(row, 'REJECT')}
                         className="btn-small btn-danger-small"
-                        style={{ margin: 0, border: '1px solid #fecaca', cursor: 'pointer' }}
+                        style={{ margin: 0, border: '1px solid #fecaca', cursor: processingDecisionId ? 'not-allowed' : 'pointer', opacity: processingDecisionId ? 0.65 : 1 }}
                       >
                         Reject
                       </button>
@@ -2822,8 +2693,8 @@ export default function ProductionPortal() {
               }
             />
             <PaginationControl
-              currentPage={incomingPage}
-              totalPages={Math.ceil(activeList.length / incomingPageSize) || 1}
+              currentPage={safeIncomingPage}
+              totalPages={totalIncomingPages}
               totalItems={activeList.length}
               pageSize={incomingPageSize}
               onPageChange={setIncomingPage}

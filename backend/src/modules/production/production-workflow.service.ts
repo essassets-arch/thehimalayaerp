@@ -287,7 +287,7 @@ export class ProductionWorkflowService {
     }));
   }
 
-  async getIncomingOrders(tab?: string) {
+  async getIncomingOrders(tab?: string, companyId?: string) {
     try {
       const isActuallyInProductionOrDone = (st?: string, obj: any = {}) => {
         const s = String(st || '').toUpperCase().trim();
@@ -298,6 +298,7 @@ export class ProductionWorkflowService {
           [
             'READY',
             'IN_PROGRESS',
+            'IN_PRODUCTION',
             'PRODUCTION_STARTED',
             'RUNNING',
             'QC_PENDING',
@@ -307,61 +308,20 @@ export class ProductionWorkflowService {
             'REWORK_IN_PROGRESS',
             'READY_FOR_DISPATCH',
             'DISPATCHED',
+            'DELIVERED',
             'COMPLETED',
             'CLOSED',
             'PLANT_REJECTED',
             'REJECTED',
+            'CANCELLED',
           ].includes(s)
         );
       };
 
-      const workOrders = await this.prisma.workOrder.findMany({
-        where: {
-          NOT: {
-            status: { in: ['CANCELLED'] as any },
-          },
-        },
-        orderBy: { updatedAt: 'desc' },
-        include: {
-          workflowState: true,
-          FinishedGoods: {
-            include: {
-              product: true,
-            },
-          },
-          productionPlan: {
-            include: {
-              salesOrder: {
-                include: {
-                  customer: true,
-                  quotation: { include: { lead: true } },
-                  sourceQuotation: { include: { lead: true } },
-                  items: {
-                    include: {
-                      product: true,
-                    },
-                  },
-                },
-              },
-            },
-          },
-          salesOrderItem: {
-            include: {
-              product: true,
-            },
-          },
-        },
-      });
+      const tenantOrderFilter = companyId ? { customer: { companyId } } : {};
 
-      const historyMap = new Map<string, any>();
-      const pendingMap = new Map<string, any>();
-
-      for (const wo of workOrders) {
-        const woAny = wo as any;
-        const plan = woAny.productionPlan || {};
-        const salesOrder = plan.salesOrder || {};
-        const orderId = salesOrder.id || plan.salesOrderId || woAny.id;
-        const lead = salesOrder.sourceQuotation?.lead || salesOrder.quotation?.lead;
+      const resolveCustomerName = (salesOrder: any) => {
+        const lead = salesOrder?.sourceQuotation?.lead || salesOrder?.quotation?.lead;
         const leadCustomer =
           (lead?.groupName && lead.groupName.trim()) ||
           (lead?.projectName && lead.projectName.trim()) ||
@@ -370,20 +330,209 @@ export class ProductionWorkflowService {
           (lead?.name && lead.name.trim()) ||
           (lead?.contactPerson && lead.contactPerson.trim());
         const directCustomer =
-          (salesOrder.customer?.companyName && salesOrder.customer.companyName.trim()) ||
-          (salesOrder.customer?.name && salesOrder.customer.name.trim()) ||
-          (salesOrder.customer?.contactPerson && salesOrder.customer.contactPerson.trim());
-        const resolvedCustomer =
-          (salesOrder.customerName && salesOrder.customerName.trim()) ||
-          (salesOrder.customer_name && salesOrder.customer_name.trim()) ||
-          (salesOrder.quotationId || salesOrder.sourceQuotationId
+          (salesOrder?.customer?.companyName && salesOrder.customer.companyName.trim()) ||
+          (salesOrder?.customer?.name && salesOrder.customer.name.trim()) ||
+          (salesOrder?.customer?.contactPerson && salesOrder.customer.contactPerson.trim());
+        return (
+          (salesOrder?.customerName && salesOrder.customerName.trim()) ||
+          (salesOrder?.customer_name && salesOrder.customer_name.trim()) ||
+          (salesOrder?.quotationId || salesOrder?.sourceQuotationId
             ? leadCustomer || directCustomer
             : directCustomer || leadCustomer) ||
           leadCustomer ||
           directCustomer ||
-          (salesOrder.companyName && salesOrder.companyName.trim()) ||
-          (salesOrder.clientName && salesOrder.clientName.trim()) ||
-          'Customer Order';
+          (salesOrder?.companyName && salesOrder.companyName.trim()) ||
+          (salesOrder?.clientName && salesOrder.clientName.trim()) ||
+          'Customer Order'
+        );
+      };
+
+      // Run all 3 lean, tenant-scoped queries in parallel (eliminates 3 sequential full-DB scans)
+      const [workOrders, activePlans, assignedSalesOrders] = await Promise.all([
+        this.prisma.workOrder.findMany({
+          where: {
+            ...(companyId
+              ? { productionPlan: { salesOrder: tenantOrderFilter } }
+              : {}),
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 500,
+          include: {
+            workflowState: { select: { code: true } },
+            FinishedGoods: {
+              select: {
+                productId: true,
+                product: {
+                  select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
+                },
+              },
+            },
+            productionPlan: {
+              select: {
+                id: true,
+                salesOrderId: true,
+                status: true,
+                plannedEndDate: true,
+                createdAt: true,
+                updatedAt: true,
+                salesOrder: {
+                  select: {
+                    id: true,
+                    orderNumber: true,
+                    status: true,
+                    remarks: true,
+                    quotationId: true,
+                    sourceQuotationId: true,
+                    requestedDeliveryDate: true,
+                    createdAt: true,
+                    updatedAt: true,
+                    customer: { select: { companyName: true, contactPerson: true } },
+                    quotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+                    sourceQuotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+                    items: {
+                      select: {
+                        id: true,
+                        productId: true,
+                        productNameSnapshot: true,
+                        productCodeSnapshot: true,
+                        specifications: true,
+                        orderedQuantity: true,
+                        unit: true,
+                        product: {
+                          select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            salesOrderItem: {
+              select: {
+                id: true,
+                productId: true,
+                productNameSnapshot: true,
+                productCodeSnapshot: true,
+                specifications: true,
+                orderedQuantity: true,
+                unit: true,
+                product: {
+                  select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
+                },
+              },
+            },
+          },
+        }),
+        this.prisma.productionPlan.findMany({
+          where: {
+            ...(companyId ? { salesOrder: tenantOrderFilter } : {}),
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 500,
+          select: {
+            id: true,
+            salesOrderId: true,
+            status: true,
+            plannedEndDate: true,
+            createdAt: true,
+            updatedAt: true,
+            workOrders: { select: { id: true, status: true, productionStatus: true } },
+            salesOrder: {
+              select: {
+                id: true,
+                orderNumber: true,
+                status: true,
+                remarks: true,
+                quotationId: true,
+                sourceQuotationId: true,
+                requestedDeliveryDate: true,
+                createdAt: true,
+                updatedAt: true,
+                workflowState: { select: { code: true } },
+                customer: { select: { companyName: true, contactPerson: true } },
+                quotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+                sourceQuotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+                items: {
+                  select: {
+                    id: true,
+                    productId: true,
+                    productNameSnapshot: true,
+                    productCodeSnapshot: true,
+                    specifications: true,
+                    orderedQuantity: true,
+                    unit: true,
+                    product: {
+                      select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }),
+        // STRICT WORKFLOW FILTER: Only pull SalesOrders explicitly cleared for Production
+        // (NEVER dump DRAFT, CONFIRMED, SENT_TO_PLANT, or unplanned PLANT_APPROVED orders into Production!)
+        this.prisma.salesOrder.findMany({
+          where: {
+            deletedAt: null,
+            ...tenantOrderFilter,
+            OR: [
+              { status: { in: ['READY_FOR_PRODUCTION', 'IN_PRODUCTION'] as any } },
+              { workflowState: { code: { in: ['READY_FOR_PRODUCTION', 'IN_PRODUCTION'] } } },
+            ],
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 300,
+          select: {
+            id: true,
+            orderNumber: true,
+            status: true,
+            remarks: true,
+            quotationId: true,
+            sourceQuotationId: true,
+            requestedDeliveryDate: true,
+            createdAt: true,
+            updatedAt: true,
+            workflowState: { select: { code: true } },
+            customer: { select: { companyName: true, contactPerson: true } },
+            quotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+            sourceQuotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+            items: {
+              select: {
+                id: true,
+                productId: true,
+                productNameSnapshot: true,
+                productCodeSnapshot: true,
+                specifications: true,
+                orderedQuantity: true,
+                unit: true,
+                product: {
+                  select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
+                },
+              },
+            },
+          },
+        }),
+      ]);
+
+      const historyMap = new Map<string, any>();
+      const pendingMap = new Map<string, any>();
+      const seenHistoryOrderNos = new Set<string>();
+      const seenPendingOrderNos = new Set<string>();
+
+      const recordOrderInMap = (targetMap: Map<string, any>, seenOrderNos: Set<string>, canonicalKey: string, entry: any) => {
+        targetMap.set(canonicalKey, entry);
+        if (entry.orderNo) seenOrderNos.add(String(entry.orderNo));
+        if (entry.id) seenOrderNos.add(String(entry.id));
+      };
+
+      for (const wo of workOrders) {
+        const woAny = wo as any;
+        const plan = woAny.productionPlan || {};
+        const salesOrder = plan.salesOrder || {};
+        const orderId = salesOrder.id || plan.salesOrderId || woAny.id;
+        const canonicalKey = String(salesOrder.orderNumber || salesOrder.orderNo || orderId);
+        const resolvedCustomer = resolveCustomerName(salesOrder);
 
         const bwoStatus = String(woAny.workflowState?.code || woAny.status || woAny.productionStatus || '').toUpperCase();
         const isReject = bwoStatus.includes('REJECT') || bwoStatus.includes('CANCEL');
@@ -407,196 +556,132 @@ export class ProductionWorkflowService {
           salesItem?.product?.name ||
           salesOrder.items?.[0]?.productNameSnapshot ||
           salesOrder.items?.[0]?.product?.name ||
-          lead?.productInterest ||
           'Production Item';
         const itemQuantity = Number(woAny.quantity || salesItem?.orderedQuantity || 0);
 
         const targetMap = isStartedOrDone ? historyMap : pendingMap;
-        const existing = targetMap.get(orderId) || {
+        const seenSet = isStartedOrDone ? seenHistoryOrderNos : seenPendingOrderNos;
+        const existing = targetMap.get(canonicalKey) || {
           id: salesOrder.id || orderId,
           orderNo: salesOrder.orderNumber || salesOrder.orderNo || orderId,
           customerName: resolvedCustomer,
           detailedItems: [],
+          items: [],
           products: '',
           estimatedQuantity: 0,
           totalQuantity: 0,
-          targetDate: plan.plannedEndDate || salesOrder.requestedDeliveryDate || salesOrder.requiredDeliveryDate || '',
-          priority: plan.priority || 'Medium',
-          status: isStartedOrDone ? (bwoStatus || 'IN_PRODUCTION') : (plan.status || 'RELEASED'),
-          workflowStatus: isStartedOrDone ? (bwoStatus || 'IN_PRODUCTION') : (woAny.workflowState?.code || plan.workflowState?.code || 'RELEASED'),
+          targetDate: plan.plannedEndDate || salesOrder.requestedDeliveryDate || '',
+          priority: 'Medium',
+          status: isStartedOrDone ? (isReject ? 'REJECTED' : (bwoStatus || 'IN_PRODUCTION')) : (plan.status || 'RELEASED'),
+          workflowStatus: isStartedOrDone ? (isReject ? 'REJECTED' : (bwoStatus || 'IN_PRODUCTION')) : (woAny.workflowState?.code || 'RELEASED'),
           productionPlanId: plan.id,
           workOrderIds: [],
           hasBackendWorkOrder: true,
+          remarks: salesOrder.remarks || undefined,
           acceptedAt: isStartedOrDone ? (woAny.updatedAt || woAny.createdAt || salesOrder.updatedAt || new Date().toISOString()) : undefined,
           acceptedBy: isStartedOrDone ? 'Production Head' : undefined,
           decisionStatus: isStartedOrDone ? (isReject ? 'REJECTED' : 'ACCEPTED') : undefined,
           createdAt: woAny.createdAt || plan.createdAt || salesOrder.createdAt,
         };
 
-        existing.detailedItems.push({
+        const itemEntry = {
+          id: salesItem?.id || woAny.id,
           productName,
+          productCode: salesItem?.productCodeSnapshot || salesItem?.product?.sku || null,
+          specifications: salesItem?.specifications || null,
           quantity: itemQuantity,
+          orderedQuantity: itemQuantity,
           unit: salesItem?.unit || 'Units',
-        });
+        };
+        existing.detailedItems.push(itemEntry);
+        existing.items.push(itemEntry);
         existing.products = [...new Set(existing.detailedItems.map((item: any) => item.productName))].join(', ');
         existing.estimatedQuantity += itemQuantity;
         existing.totalQuantity += itemQuantity;
         existing.workOrderIds.push(woAny.id);
-        targetMap.set(orderId, existing);
+        recordOrderInMap(targetMap, seenSet, canonicalKey, existing);
       }
 
-      // If an order is already in historyMap, ensure it is not in pendingMap
+      // If an order has any work order in historyMap, ensure it does not duplicate in pendingMap
       for (const historyKey of historyMap.keys()) {
         pendingMap.delete(historyKey);
       }
-
-      const activePlans = await this.prisma.productionPlan.findMany({
-        where: {
-          NOT: {
-            status: { in: ['CANCELLED'] as any },
-          },
-        },
-        include: {
-          salesOrder: {
-            include: {
-              customer: true,
-              quotation: { include: { lead: true } },
-              sourceQuotation: { include: { lead: true } },
-              items: {
-                include: {
-                  product: true,
-                },
-              },
-            },
-          },
-          workOrders: true,
-        },
-      });
 
       for (const plan of activePlans) {
         const soAny = (plan as any).salesOrder;
         if (!soAny || isPureTradingOrder(soAny) || !hasManufacturingItems(soAny)) continue;
         const orderId = soAny.id || plan.salesOrderId || plan.id;
-        const key = String(soAny.orderNumber || soAny.orderNo || orderId);
-        if (!historyMap.has(orderId) && !historyMap.has(key) && !pendingMap.has(orderId) && !pendingMap.has(key)) {
-          const lead = soAny.sourceQuotation?.lead || soAny.quotation?.lead;
-          const leadCustomer =
-            (lead?.groupName && lead.groupName.trim()) ||
-            (lead?.projectName && lead.projectName.trim()) ||
-            (lead?.companyName && lead.companyName.trim()) ||
-            (lead?.customerName && lead.customerName.trim()) ||
-            (lead?.name && lead.name.trim()) ||
-            (lead?.contactPerson && lead.contactPerson.trim());
-          const directCustomer =
-            (soAny.customer?.companyName && soAny.customer.companyName.trim()) ||
-            (soAny.customer?.name && soAny.customer.name.trim()) ||
-            (soAny.customer?.contactPerson && soAny.customer.contactPerson.trim());
-          const resolvedCustomer =
-            (soAny.customerName && soAny.customerName.trim()) ||
-            (soAny.customer_name && soAny.customer_name.trim()) ||
-            (soAny.quotationId || soAny.sourceQuotationId
-              ? leadCustomer || directCustomer
-              : directCustomer || leadCustomer) ||
-            leadCustomer ||
-            directCustomer ||
-            (soAny.companyName && soAny.companyName.trim()) ||
-            (soAny.clientName && soAny.clientName.trim()) ||
-            'Customer Order';
-
+        const canonicalKey = String(soAny.orderNumber || soAny.orderNo || orderId);
+        if (
+          !seenHistoryOrderNos.has(canonicalKey) &&
+          !seenHistoryOrderNos.has(String(orderId)) &&
+          !seenPendingOrderNos.has(canonicalKey) &&
+          !seenPendingOrderNos.has(String(orderId))
+        ) {
+          const resolvedCustomer = resolveCustomerName(soAny);
           const items = (Array.isArray(soAny.items) ? soAny.items : []).filter((i: any) => !isTradingProduct(i.product || i, i));
           if (items.length === 0) continue;
           const detailedItems = items.map((i: any) => ({
+            id: i.id,
             productName: i.productNameSnapshot || i.product?.name || 'Item',
+            productCode: i.productCodeSnapshot || i.product?.sku || null,
+            specifications: i.specifications || null,
             quantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
+            orderedQuantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
             unit: i.unit || 'Units',
           }));
           const totalQuantity = detailedItems.reduce((sum: number, it: any) => sum + it.quantity, 0);
           const planStatus = String(plan.status || soAny.workflowState?.code || soAny.status || '').toUpperCase();
+          const isReject = planStatus.includes('REJECT') || planStatus.includes('CANCEL');
           const isStartedOrDone = isActuallyInProductionOrDone(planStatus, plan);
 
           const targetMap = isStartedOrDone ? historyMap : pendingMap;
-          targetMap.set(orderId, {
+          const seenSet = isStartedOrDone ? seenHistoryOrderNos : seenPendingOrderNos;
+          recordOrderInMap(targetMap, seenSet, canonicalKey, {
             id: soAny.id,
             orderNo: soAny.orderNumber || soAny.orderNo || soAny.id,
             customerName: resolvedCustomer,
             detailedItems,
+            items: detailedItems,
             products: detailedItems.map((it: any) => it.productName).join(', ') || 'Custom Engineered Product',
             estimatedQuantity: totalQuantity,
             totalQuantity: totalQuantity,
-            targetDate: plan.plannedEndDate || soAny.requestedDeliveryDate || soAny.requiredDeliveryDate || '',
-            priority: plan.priority || 'Medium',
-            status: isStartedOrDone ? (planStatus || 'IN_PRODUCTION') : 'PRODUCTION_PLANNED',
-            workflowStatus: isStartedOrDone ? (planStatus || 'IN_PRODUCTION') : 'PRODUCTION_PLANNED',
+            targetDate: plan.plannedEndDate || soAny.requestedDeliveryDate || '',
+            priority: 'Medium',
+            status: isStartedOrDone ? (isReject ? 'REJECTED' : (planStatus || 'IN_PRODUCTION')) : 'PRODUCTION_PLANNED',
+            workflowStatus: isStartedOrDone ? (isReject ? 'REJECTED' : (planStatus || 'IN_PRODUCTION')) : 'PRODUCTION_PLANNED',
             productionPlanId: plan.id,
             workOrderIds: plan.workOrders?.map((w: any) => w.id) || [],
             hasBackendWorkOrder: (plan.workOrders?.length || 0) > 0,
+            remarks: soAny.remarks || undefined,
             acceptedAt: isStartedOrDone ? (plan.updatedAt || plan.createdAt || new Date().toISOString()) : undefined,
             acceptedBy: isStartedOrDone ? 'Production Head' : undefined,
-            decisionStatus: isStartedOrDone ? 'ACCEPTED' : undefined,
+            decisionStatus: isStartedOrDone ? (isReject ? 'REJECTED' : 'ACCEPTED') : undefined,
             createdAt: plan.createdAt || soAny.createdAt,
           });
         }
       }
 
-      // Re-verify exclusion
-      for (const historyKey of historyMap.keys()) {
-        pendingMap.delete(historyKey);
-      }
-
-      const assignedSalesOrders: any[] = await this.prisma.salesOrder.findMany({
-        where: {
-          deletedAt: null,
-          NOT: {
-            status: { in: ['CANCELLED', 'LOST', 'DRAFT', 'READY_FOR_DISPATCH'] as any },
-          },
-        },
-        orderBy: { createdAt: 'desc' },
-        include: {
-          customer: true,
-          quotation: { include: { lead: true } },
-          sourceQuotation: { include: { lead: true } },
-          items: {
-            include: {
-              product: true,
-            },
-          },
-        },
-      });
-
       for (const so of assignedSalesOrders) {
         const soAny = so as any;
         if (isPureTradingOrder(soAny) || !hasManufacturingItems(soAny)) continue;
-        const key = String(soAny.orderNumber || soAny.orderNo || soAny.id);
-        if (!historyMap.has(soAny.id) && !historyMap.has(key) && !pendingMap.has(soAny.id) && !pendingMap.has(key)) {
-          const lead = soAny.sourceQuotation?.lead || soAny.quotation?.lead;
-          const leadCustomer =
-            (lead?.groupName && lead.groupName.trim()) ||
-            (lead?.projectName && lead.projectName.trim()) ||
-            (lead?.companyName && lead.companyName.trim()) ||
-            (lead?.customerName && lead.customerName.trim()) ||
-            (lead?.name && lead.name.trim()) ||
-            (lead?.contactPerson && lead.contactPerson.trim());
-          const directCustomer =
-            (soAny.customer?.companyName && soAny.customer.companyName.trim()) ||
-            (soAny.customer?.name && soAny.customer.name.trim()) ||
-            (soAny.customer?.contactPerson && soAny.customer.contactPerson.trim());
-          const resolvedCustomer =
-            (soAny.customerName && soAny.customerName.trim()) ||
-            (soAny.customer_name && soAny.customer_name.trim()) ||
-            (soAny.quotationId || soAny.sourceQuotationId
-              ? leadCustomer || directCustomer
-              : directCustomer || leadCustomer) ||
-            leadCustomer ||
-            directCustomer ||
-            (soAny.companyName && soAny.companyName.trim()) ||
-            (soAny.clientName && soAny.clientName.trim()) ||
-            'Customer Order';
-
+        const canonicalKey = String(soAny.orderNumber || soAny.orderNo || soAny.id);
+        if (
+          !seenHistoryOrderNos.has(canonicalKey) &&
+          !seenHistoryOrderNos.has(String(soAny.id)) &&
+          !seenPendingOrderNos.has(canonicalKey) &&
+          !seenPendingOrderNos.has(String(soAny.id))
+        ) {
+          const resolvedCustomer = resolveCustomerName(soAny);
           const items = (Array.isArray(soAny.items) ? soAny.items : []).filter((i: any) => !isTradingProduct(i.product || i, i));
           if (items.length === 0) continue;
           const detailedItems = items.map((i: any) => ({
+            id: i.id,
             productName: i.productNameSnapshot || i.product?.name || 'Item',
+            productCode: i.productCodeSnapshot || i.product?.sku || null,
+            specifications: i.specifications || null,
             quantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
+            orderedQuantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
             unit: i.unit || 'Units',
           }));
           const totalQuantity = detailedItems.reduce((sum: number, it: any) => sum + it.quantity, 0);
@@ -604,20 +689,23 @@ export class ProductionWorkflowService {
           const isStartedOrDone = isActuallyInProductionOrDone(soStatus, soAny);
 
           const targetMap = isStartedOrDone ? historyMap : pendingMap;
-          targetMap.set(soAny.id, {
+          const seenSet = isStartedOrDone ? seenHistoryOrderNos : seenPendingOrderNos;
+          recordOrderInMap(targetMap, seenSet, canonicalKey, {
             id: soAny.id,
             orderNo: soAny.orderNumber || soAny.orderNo || soAny.id,
             customerName: resolvedCustomer,
             detailedItems,
+            items: detailedItems,
             products: detailedItems.map((it: any) => it.productName).join(', ') || 'Custom Engineered Product',
             estimatedQuantity: totalQuantity,
             totalQuantity: totalQuantity,
-            targetDate: soAny.requestedDeliveryDate || soAny.requiredDeliveryDate || '',
+            targetDate: soAny.requestedDeliveryDate || '',
             priority: 'Medium',
-            status: isStartedOrDone ? (soStatus || 'IN_PRODUCTION') : 'PRODUCTION_PLANNED',
-            workflowStatus: isStartedOrDone ? (soStatus || 'IN_PRODUCTION') : 'PRODUCTION_PLANNED',
+            status: isStartedOrDone ? (soStatus || 'IN_PRODUCTION') : 'READY_FOR_PRODUCTION',
+            workflowStatus: isStartedOrDone ? (soStatus || 'IN_PRODUCTION') : 'READY_FOR_PRODUCTION',
             workOrderIds: [],
             hasBackendWorkOrder: false,
+            remarks: soAny.remarks || undefined,
             acceptedAt: isStartedOrDone ? (soAny.updatedAt || soAny.createdAt || new Date().toISOString()) : undefined,
             acceptedBy: isStartedOrDone ? 'Production Head' : undefined,
             decisionStatus: isStartedOrDone ? 'ACCEPTED' : undefined,
@@ -5335,9 +5423,11 @@ export class ProductionWorkflowService {
       const existingWos = plan.workOrders || [];
       const createdOrUpdatedWoIds: string[] = [];
 
-      // If work orders already exist, ensure any in CREATED state are transitioned to READY
+      // ONLY transition CREATED / PLANNED work orders to READY — NEVER overwrite work orders
+      // that are already IN_PROGRESS, QC_PENDING, QC_APPROVED, READY_FOR_DISPATCH, or COMPLETED!
       for (const existingWo of existingWos) {
-        if (existingWo.status === 'CREATED' || existingWo.workflowStateId !== woReadyState?.id) {
+        const curStatus = String(existingWo.status || '').toUpperCase();
+        if (['CREATED', 'PLANNED', 'PENDING'].includes(curStatus)) {
           const updatedWo = await tx.workOrder.update({
             where: { id: existingWo.id },
             data: {
