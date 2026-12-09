@@ -105,13 +105,14 @@ export default function ProductionReportsView() {
   const fetchAllReportData = useCallback(async () => {
     try {
       setRefreshing(true);
+      const reportCache = { cacheTtlMs: 30_000 };
       const [dashRes, woRes, dailyRes, testRes, qcInspRes, matRes] = await Promise.all([
-        backendFetch('/api/backend/production/dashboard', { cacheTtlMs: 0 }).catch(() => null),
-        backendFetch('/api/backend/production/work-orders', { cacheTtlMs: 0 }).catch(() => null),
-        backendFetch('/api/backend/production/daily-reports?limit=1000', { cacheTtlMs: 0 }).catch(() => null),
-        backendFetch('/api/backend/production/testing', { cacheTtlMs: 0 }).catch(() => null),
-        backendFetch('/api/backend/qc/inspections', { cacheTtlMs: 0 }).catch(() => null),
-        backendFetch('/api/backend/material-requests', { cacheTtlMs: 0 }).catch(() => null)
+        backendFetch('/api/backend/production/dashboard', reportCache).catch(() => null),
+        backendFetch('/api/backend/production/work-orders', reportCache).catch(() => null),
+        backendFetch('/api/backend/production/daily-reports?limit=1000', reportCache).catch(() => null),
+        backendFetch('/api/backend/production/testing', reportCache).catch(() => null),
+        backendFetch('/api/backend/qc/inspections', reportCache).catch(() => null),
+        backendFetch('/api/backend/material-requests', reportCache).catch(() => null)
       ]);
 
       if (dashRes) setDashboardData(dashRes);

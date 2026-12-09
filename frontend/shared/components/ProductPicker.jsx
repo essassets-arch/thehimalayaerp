@@ -243,7 +243,7 @@ export default function ProductPicker({
         queryParams.set('scope', 'sales');
         if (q.trim()) queryParams.set('search', q.trim());
 
-        const response = await backendFetch(`/api/backend/products?${queryParams.toString()}`, { cacheTtlMs: 0 });
+        const response = await backendFetch(`/api/backend/products?${queryParams.toString()}`, { cacheTtlMs: 60_000 });
         const products = Array.isArray(response) ? response : response?.data || [];
         const mapped = mapProducts(products);
 

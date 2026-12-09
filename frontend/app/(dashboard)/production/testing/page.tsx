@@ -72,7 +72,7 @@ export default function ProductionTestingPage() {
   /* ── Load Products Master for Dropdown ── */
   const fetchProducts = async () => {
     try {
-      const res = await backendFetch<{ success?: boolean; data?: any[] }>('/api/backend/products?scope=catalog&limit=5000', { cacheTtlMs: 0 });
+      const res = await backendFetch<{ success?: boolean; data?: any[] }>('/api/backend/products?scope=catalog&limit=5000', { cacheTtlMs: 60_000 });
       const list = Array.isArray(res) ? res : (res?.data || []);
       setProducts(list);
       setProductError('');
@@ -88,7 +88,7 @@ export default function ProductionTestingPage() {
       return;
     }
     try {
-      const res = await backendFetch<{ success?: boolean; data?: any[] }>('/api/backend/sales/customers?page=1&pageSize=1000', { cacheTtlMs: 0 });
+      const res = await backendFetch<{ success?: boolean; data?: any[] }>('/api/backend/sales/customers?page=1&pageSize=1000', { cacheTtlMs: 60_000 });
       const list = Array.isArray(res) ? res : (res?.data || []);
       setCustomers(list);
     } catch {
