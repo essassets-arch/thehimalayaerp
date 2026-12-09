@@ -39,6 +39,40 @@ import { rootReducer } from '../../engine/reducers';
 
 let syncInFlight = false;
 let lastSyncStartedAt = 0;
+let lastSyncedUserKey = '';
+let initialReadLoadedForUser = '';
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('auth:logout', () => {
+    syncInFlight = false;
+    lastSyncStartedAt = 0;
+    lastSyncedUserKey = '';
+    initialReadLoadedForUser = '';
+  });
+}
+
+function isSelfManagedFastRoute(pathname) {
+  if (!pathname) return false;
+  return (
+    pathname.startsWith('/plant-head/incoming-orders') ||
+    pathname.startsWith('/plant-head/planning') ||
+    pathname.startsWith('/dispatch') ||
+    pathname.startsWith('/super-admin') ||
+    pathname.startsWith('/hr') ||
+    pathname.startsWith('/back-office') ||
+    pathname.startsWith('/finance')
+  );
+}
+
+function isSalesCrmRoute(pathname) {
+  if (!pathname) return false;
+  return (
+    pathname.startsWith('/sales') ||
+    pathname.startsWith('/supersales') ||
+    pathname.startsWith('/crm') ||
+    pathname.startsWith('/orders')
+  );
+}
 
 function extractArray(payload) {
   if (Array.isArray(payload)) return payload;
@@ -79,9 +113,18 @@ export const useERP = () => {
   const replaceCustomerCache = store.replaceCustomerCache;
   const replaceLeadCache = store.replaceLeadCache;
 
-  // 1. Initial hydration mount effect
+  // 1. Initial hydration mount effect — deduplicated globally per user & skipped on non-Sales routes
   useEffect(() => {
     let cancelled = false;
+    const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+    const userKey = String(currentUser?.id || currentUser?.sub || currentUser?.email || '');
+    if (!userKey || !isSalesCrmRoute(currentPath)) {
+      return;
+    }
+    if (initialReadLoadedForUser === userKey) {
+      return;
+    }
+    initialReadLoadedForUser = userKey;
 
     async function loadBackendReadData() {
       if (customersReadEnabled) store.setCustomersLoading?.(true);
@@ -134,22 +177,21 @@ export const useERP = () => {
     };
   }, [customersReadEnabled, leadsReadEnabled, replaceCustomerCache, replaceLeadCache]);
 
-  const syncData = useCallback(async () => {
+  const syncData = useCallback(async (force = false) => {
     const now = Date.now();
-    if (syncInFlight || now - lastSyncStartedAt < 250) return;
+    const authUserForKey = useAuthStore.getState().user;
+    const currentUserKey = String(authUserForKey?.id || authUserForKey?.sub || authUserForKey?.email || '');
+    const cooldownMs = force ? 250 : 60_000;
+    if (syncInFlight || (lastSyncedUserKey === currentUserKey && now - lastSyncStartedAt < cooldownMs)) return;
     lastSyncStartedAt = now;
+    lastSyncedUserKey = currentUserKey;
     syncInFlight = true;
     try {
       const currentStore = useERPStore.getState();
       const currentState = currentStore.state;
       
-      let customersRes = { success: true, customers: [] };
-      if (!customersReadEnabled && !isBlindRole) {
-        const res = await apiClient.get('/admin-ops/customers').catch(() => ({ success: false }));
-        if (res.success) {
-          customersRes = res;
-        }
-      }
+      // Legacy /admin-ops/customers route removed — avoid blocking serial 404 round-trip on every mount
+      const customersRes = { success: true, customers: [] };
 
       const latestStore = useERPStore.getState();
       const latestState = latestStore.state;
@@ -998,10 +1040,18 @@ export const ERPProvider = ({ children }) => {
   ]);
 
   useEffect(() => {
-    // Only run initialization if data is missing, to prevent overwriting newly converted orders
+    // Defer background store sync so the active page's primary API requests always load first,
+    // and skip completely on self-managed routes that fetch their own live data directly.
+    const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+    if (isSelfManagedFastRoute(currentPath)) {
+      return;
+    }
     const orders = state?.sales?.orders;
     if (!orders || (Array.isArray(orders) && orders.length === 0)) {
-      syncData();
+      const timer = setTimeout(() => {
+        void syncData();
+      }, 1200);
+      return () => clearTimeout(timer);
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1009,6 +1059,13 @@ export const ERPProvider = ({ children }) => {
   const shouldLoadQuotations = Boolean(currentUser) && (isSalesOrAdmin || hasPermission(currentUser, 'crm.quotations.read'));
 
   useEffect(() => {
+    // Only preload heavy CRM/Sales collections (500 orders, quotations, leads, customers, samples)
+    // when actually viewing Sales/CRM/Orders routes — prevents 5+ unused heavy fetches on
+    // Super Admin, Plant Head, HR, Finance, Dispatch, and Back Office pages.
+    const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
+    if (!isSalesCrmRoute(currentPath)) {
+      return;
+    }
     if (shouldLoadSalesOrders && (salesOrdersUserKey !== salesUserKey || salesOrders.length === 0)) loadSalesOrders().catch(e => console.warn('Skipping salesOrders:', e.message));
     if (shouldLoadLeads && leads.length === 0) loadLeads().catch(e => console.warn('Skipping leads:', e.message));
     if (shouldLoadCustomers && customers.length === 0) loadCustomers().catch(e => console.warn('Skipping customers:', e.message));

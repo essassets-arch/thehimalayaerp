@@ -379,7 +379,6 @@ async function handleGet(path, options = {}) {
 
 // ── POST handlers ─────────────────────────────────────────────
 async function handlePost(path, body = {}) {
-  await delay(250);
 
   // ── Purchase Module POST (Sync with erpStore localStorage) ──
   if (path.startsWith('/purchase/')) {
@@ -626,7 +625,6 @@ async function handlePost(path, body = {}) {
 
 // ── PATCH handlers ─────────────────────────────────────────────
 async function handlePatch(path, body = {}) {
-  await delay(250);
 
   const actor = body?.actor || body?.updatedBy || 'User';
 
@@ -1062,6 +1060,17 @@ function shouldProxyToBackend(path) {
   return result;
 }
 
+const proxyReadCache = new Map();
+const proxyPendingReads = new Map();
+const PROXY_GET_CACHE_TTL_MS = 15_000;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('auth:logout', () => {
+    proxyReadCache.clear();
+    proxyPendingReads.clear();
+  });
+}
+
 async function proxyRequest(method, path, body = null) {
   const cleanPath = path.replace('/api/backend', '')
     .replace('/reports/inventory/stock-levels', '/inventory/stock-levels')
@@ -1069,6 +1078,19 @@ async function proxyRequest(method, path, body = null) {
   const baseUrl = NESTJS_URL.replace(/\/$/, '');
   const targetPath = cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`;
   const url = `${baseUrl}${targetPath}`;
+
+  if (method !== 'GET') {
+    proxyReadCache.clear();
+  } else {
+    const cached = proxyReadCache.get(url);
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.data;
+    }
+    const inflight = proxyPendingReads.get(url);
+    if (inflight) {
+      return inflight;
+    }
+  }
   
   let token = null;
   if (typeof window !== 'undefined') {
@@ -1111,49 +1133,65 @@ async function proxyRequest(method, path, body = null) {
     ...(token && { 'Authorization': `Bearer ${token}` })
   };
 
-  try {
-    const res = await fetch(url, {
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    
-    // Some routes return empty or non-JSON on DELETE, handle text safely
-    const text = await res.text();
-    let data;
+  const executeFetch = async () => {
     try {
-      data = text ? JSON.parse(text) : null;
-    } catch(e) {
-      data = text;
-    }
-
-    if (!res.ok) {
-      console.warn(`NestJS Proxy Error [${method} ${url}]:`, data);
-      let errMsg = 'Backend error';
-      if (data && typeof data === 'object') {
-        if (data.error && typeof data.error === 'object' && data.error.message) {
-          errMsg = data.error.message;
-        } else if (data.message) {
-          errMsg = Array.isArray(data.message) ? data.message[0] : data.message;
-        } else if (data.error && typeof data.error === 'string') {
-          errMsg = data.error;
-        } else {
-          errMsg = JSON.stringify(data);
-        }
-      } else if (data) {
-        errMsg = data;
+      const res = await fetch(url, {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      
+      // Some routes return empty or non-JSON on DELETE, handle text safely
+      const text = await res.text();
+      let data;
+      try {
+        data = text ? JSON.parse(text) : null;
+      } catch(e) {
+        data = text;
       }
-      return err(errMsg, data?.errors);
-    }
 
-    if (data && typeof data === 'object' && 'success' in data) {
-      return data;
+      if (!res.ok) {
+        console.warn(`NestJS Proxy Error [${method} ${url}]:`, data);
+        let errMsg = 'Backend error';
+        if (data && typeof data === 'object') {
+          if (data.error && typeof data.error === 'object' && data.error.message) {
+            errMsg = data.error.message;
+          } else if (data.message) {
+            errMsg = Array.isArray(data.message) ? data.message[0] : data.message;
+          } else if (data.error && typeof data.error === 'string') {
+            errMsg = data.error;
+          } else {
+            errMsg = JSON.stringify(data);
+          }
+        } else if (data) {
+          errMsg = data;
+        }
+        return err(errMsg, data?.errors);
+      }
+
+      const result = (data && typeof data === 'object' && 'success' in data)
+        ? data
+        : ok(data, 'Success (via NestJS)');
+
+      if (method === 'GET' && result?.success !== false) {
+        proxyReadCache.set(url, { data: result, expiresAt: Date.now() + PROXY_GET_CACHE_TTL_MS });
+      }
+      return result;
+    } catch (e) {
+      console.error(`Fetch failed [${method} ${url}]:`, e);
+      return err(e.message);
     }
-    return ok(data, 'Success (via NestJS)');
-  } catch (e) {
-    console.error(`Fetch failed [${method} ${url}]:`, e);
-    return err(e.message);
+  };
+
+  if (method === 'GET') {
+    const reqPromise = executeFetch().finally(() => {
+      proxyPendingReads.delete(url);
+    });
+    proxyPendingReads.set(url, reqPromise);
+    return reqPromise;
   }
+
+  return executeFetch();
 }
 
 export const apiClient = {

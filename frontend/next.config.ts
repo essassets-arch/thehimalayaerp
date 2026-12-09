@@ -6,9 +6,13 @@ const BACKEND_URL = rawBackendUrl.replace('/api/v1', '');
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  compress: true,
   distDir: process.env.NEXT_DIST_DIR || '.next',
   output: "standalone",
   outputFileTracingRoot: path.resolve(__dirname),
+  experimental: {
+    optimizePackageImports: ['lucide-react', 'recharts', 'date-fns', '@tanstack/react-table'],
+  },
   turbopack: {
     root: path.resolve(__dirname),
   },

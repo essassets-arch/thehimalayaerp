@@ -37,30 +37,38 @@ export const NotificationProvider = ({ children }) => {
       // 0. Reset to ensure strict isolation between user accounts/sessions
       clearNotifications();
 
-      // 1. Initial fetch of notifications for current authenticated user from DB
-      fetchNotifications();
+      // 1. Defer initial notification fetch & FCM init briefly so primary page content loads first
+      const initTimer = setTimeout(() => {
+        fetchNotifications();
+        initializePushNotifications().catch((e) =>
+          console.error('[NotificationProvider] Failed to init FCM push:', e)
+        );
+      }, 800);
 
-      // 2. Initialize Firebase Push Notifications
-      initializePushNotifications().catch((e) =>
-        console.error('[NotificationProvider] Failed to init FCM push:', e)
-      );
-
-      // 3. Poll the full collection as a delivery-independent fallback.  Polling
-      // only the count can leave the badge updated while the bell panel remains
-      // empty whenever an FCM foreground message is missed.
-      const interval = setInterval(() => {
-        const { fetchNotifications, fetchUnreadCount } = useNotificationStore.getState();
-        fetchNotifications().catch((e) =>
+      // 2. Poll every 30s ONLY when tab is visible (instead of hammering backend every 5s with 2 queries)
+      const pollIfVisible = () => {
+        if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+        const { fetchNotifications: poll } = useNotificationStore.getState();
+        poll().catch((e) =>
           console.warn('[NotificationProvider] Failed to poll notifications:', e)
         );
-        fetchUnreadCount().catch((e) =>
-          console.warn('[NotificationProvider] Failed to poll unread count:', e)
-        );
-      }, 5000);
+      };
 
-      return () => clearInterval(interval);
+      const interval = setInterval(pollIfVisible, 30_000);
+      const handleVisibility = () => {
+        if (document.visibilityState === 'visible') {
+          pollIfVisible();
+        }
+      };
+      document.addEventListener('visibilitychange', handleVisibility);
+
+      return () => {
+        clearTimeout(initTimer);
+        clearInterval(interval);
+        document.removeEventListener('visibilitychange', handleVisibility);
+      };
     }
-  }, [fetchNotifications, accessToken]);
+  }, [fetchNotifications, clearNotifications, accessToken]);
 
   return children;
 };
