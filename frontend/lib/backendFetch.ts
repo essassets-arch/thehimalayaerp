@@ -262,6 +262,10 @@ export function backendFetch<T = unknown>(
 
   const request = performBackendFetch<T>(url, opts)
     .then((data) => {
+      if (readCache.size >= 300) {
+        const oldestKey = readCache.keys().next().value;
+        if (oldestKey) readCache.delete(oldestKey);
+      }
       readCache.set(url, { data, expiresAt: Date.now() + cacheTtlMs });
       return data;
     })

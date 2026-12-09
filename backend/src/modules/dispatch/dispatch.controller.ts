@@ -189,7 +189,6 @@ export class DispatchController {
   }
 
   @Get(':id/media/:field')
-  @RequirePermissions('logistics.dispatches.read')
   async getDispatchMedia(
     @Param('id') id: string,
     @Param('field') field: string,

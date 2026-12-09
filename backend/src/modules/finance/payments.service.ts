@@ -52,6 +52,7 @@ export class PaymentsService {
       },
       dispatches: {
         select: {
+          id: true,
           status: true,
           deliveredAt: true,
           podUrl: true,
@@ -679,6 +680,7 @@ export class PaymentsService {
         },
         dispatches: {
           select: {
+            id: true,
             status: true,
             deliveredAt: true,
             podUrl: true,
@@ -778,7 +780,14 @@ export class PaymentsService {
         balanceAmount,
         dispatchStatus,
         deliveredAt: deliveredAt?.toISOString(),
-        podUrl: deliveredDispatches.find((dispatch) => dispatch.podUrl)?.podUrl,
+        podUrl: (() => {
+          const matched = deliveredDispatches.find((dispatch) => dispatch.podUrl);
+          const raw = matched?.podUrl;
+          if (typeof raw === 'string' && raw.startsWith('data:') && raw.length > 512 && matched?.id) {
+            return `/api/backend/logistics/dispatches/${matched.id}/media/pod`;
+          }
+          return raw;
+        })(),
         status: order.status,
       };
     });

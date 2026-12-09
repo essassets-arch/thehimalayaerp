@@ -14,6 +14,7 @@ import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
 import { RolesGuard } from './common/guards/roles.guard';
 import { PermissionsGuard } from './common/guards/permissions.guard';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
+import { HttpReadCacheInterceptor } from './common/interceptors/http-read-cache.interceptor';
 import { IdempotencyInterceptor } from './common/interceptors/idempotency.interceptor';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
 import { ThrottlerModule } from '@nestjs/throttler';
@@ -165,6 +166,10 @@ import { SalesDownloadRequestsModule } from './modules/sales-download-requests/s
     {
       provide: APP_INTERCEPTOR,
       useClass: ResponseInterceptor,
+    },
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: HttpReadCacheInterceptor,
     },
     {
       provide: APP_FILTER,

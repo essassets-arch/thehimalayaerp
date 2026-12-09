@@ -163,47 +163,66 @@ export class QuotationsService {
         : Promise.resolve(0),
     ]);
 
-    const customerIds = quotations
-      .map((q) => q.customerId)
-      .filter((id): id is string => !!id);
+    const customerIds = Array.from(
+      new Set(
+        quotations
+          .map((q) => q.customerId)
+          .filter((id): id is string => !!id),
+      ),
+    );
 
-    const customers = customerIds.length
-      ? await this.prisma.customer.findMany({
-          where: { id: { in: customerIds } },
-        })
-      : [];
+    const missingCreatorIds = Array.from(
+      new Set(
+        quotations
+          .filter(
+            (q) =>
+              !q.salesExecutive?.employee?.phoneNumber &&
+              !q.salesExecutive?.employee?.companyPhoneNumber &&
+              !q.lead?.salesExecutive?.employee?.phoneNumber &&
+              !q.lead?.salesExecutive?.employee?.companyPhoneNumber &&
+              q.createdById,
+          )
+          .map((q) => q.createdById as string),
+      ),
+    );
 
-    const customerMap = new Map(customers.map((c) => [c.id, c]));
-
-    const missingCreatorIds = quotations
-      .filter(
-        (q) =>
-          !q.salesExecutive?.employee?.phoneNumber &&
-          !q.salesExecutive?.employee?.companyPhoneNumber &&
-          !q.lead?.salesExecutive?.employee?.phoneNumber &&
-          !q.lead?.salesExecutive?.employee?.companyPhoneNumber &&
-          q.createdById,
-      )
-      .map((q) => q.createdById as string);
-
-    let creatorMap = new Map<string, any>();
-    if (missingCreatorIds.length > 0) {
-      const creators = await this.prisma.user.findMany({
-        where: { id: { in: missingCreatorIds } },
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          employee: {
+    const [customers, creators] = await Promise.all([
+      customerIds.length > 0
+        ? this.prisma.customer.findMany({
+            where: { id: { in: customerIds } },
             select: {
-              phoneNumber: true,
-              companyPhoneNumber: true,
+              id: true,
+              companyName: true,
+              contactPerson: true,
+              phone: true,
+              email: true,
+              gstin: true,
+              billingAddress: true,
+              shippingAddress: true,
+              customerCode: true,
             },
-          },
-        },
-      });
-      creatorMap = new Map(creators.map((u) => [u.id, u]));
-    }
+          })
+        : Promise.resolve([]),
+      missingCreatorIds.length > 0
+        ? this.prisma.user.findMany({
+            where: { id: { in: missingCreatorIds } },
+            select: {
+              id: true,
+              name: true,
+              email: true,
+              employee: {
+                select: {
+                  phoneNumber: true,
+                  companyPhoneNumber: true,
+                },
+              },
+            },
+          })
+        : Promise.resolve([]),
+    ]);
+
+    const customerMap = new Map<string, any>(customers.map((c: any): [string, any] => [c.id, c]));
+    const creatorMap = new Map<string, any>(creators.map((u: any): [string, any] => [u.id, u]));
 
     const quotationsMapped = quotations.map((q) => {
       const cust = q.customerId ? customerMap.get(q.customerId) || null : null;

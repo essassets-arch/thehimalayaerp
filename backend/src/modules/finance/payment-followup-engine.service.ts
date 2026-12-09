@@ -451,7 +451,14 @@ export class PaymentFollowupEngineService
       deliveredAt: dispatchDeliveryDate
         ? new Date(dispatchDeliveryDate).toISOString()
         : null,
-      podUrl: deliveredDispatch?.podUrl || latestDispatch?.podUrl || null,
+      podUrl: (() => {
+        const raw = deliveredDispatch?.podUrl || latestDispatch?.podUrl || null;
+        const dispId = deliveredDispatch?.podUrl ? deliveredDispatch?.id : latestDispatch?.id;
+        if (typeof raw === 'string' && raw.startsWith('data:') && raw.length > 512 && dispId) {
+          return `/api/backend/logistics/dispatches/${dispId}/media/pod`;
+        }
+        return raw;
+      })(),
       dueState: evaluation.dueState,
       priority: evaluation.priority,
       pendingVerificationCount: pendingPayments.length,

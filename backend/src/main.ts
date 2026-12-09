@@ -45,22 +45,25 @@ async function bootstrap() {
   const apiPrefix = configService.get<string>('apiPrefix') || 'api/v1';
   app.setGlobalPrefix(apiPrefix);
 
+  const debugHttp = process.env.DEBUG_HTTP === 'true' || process.env.NODE_ENV === 'development';
   app.use((req, res, next) => {
     if (req.url.startsWith(`/${apiPrefix}/employees`)) {
       req.url = req.url.replace(`/${apiPrefix}/employees`, `/${apiPrefix}/hr/employees`);
     } else if (req.url.startsWith('/employees')) {
       req.url = req.url.replace('/employees', '/hr/employees');
     }
-    console.log(
-      `[REQUEST] ${req.method} ${req.url} - Auth: ${req.headers.authorization ? 'Present' : 'Missing'}`,
-    );
-    const originalSend = res.send;
-    res.send = function (body) {
+    if (debugHttp) {
       console.log(
-        `[RESPONSE] ${req.method} ${req.url} - Status: ${res.statusCode}`,
+        `[REQUEST] ${req.method} ${req.url} - Auth: ${req.headers.authorization ? 'Present' : 'Missing'}`,
       );
-      return originalSend.apply(this, arguments);
-    };
+      const originalSend = res.send;
+      res.send = function (body) {
+        console.log(
+          `[RESPONSE] ${req.method} ${req.url} - Status: ${res.statusCode}`,
+        );
+        return originalSend.apply(this, arguments);
+      };
+    }
     next();
   });
 
@@ -84,7 +87,7 @@ async function bootstrap() {
       hsts: { maxAge: 31536000, includeSubDomains: true },
     }),
   );
-  app.use(compression());
+  app.use(compression({ threshold: 1024, level: 6 }));
   app.use(cookieParser());
 
   const uploadDir = process.env.UPLOAD_DIR || join(process.cwd(), 'uploads');

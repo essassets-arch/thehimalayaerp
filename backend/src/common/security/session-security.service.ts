@@ -21,8 +21,8 @@ export interface ParsedDeviceInfo {
   label: string;
 }
 
-const USER_CACHE_TTL_MS = 15_000;
-const SESSION_DB_CACHE_TTL_MS = 10_000;
+const USER_CACHE_TTL_MS = 45_000;
+const SESSION_DB_CACHE_TTL_MS = 30_000;
 const REVOKED_ENTRY_MAX_AGE_MS = 25 * 60 * 60 * 1000; // > 24h access token lifetime
 
 @Injectable()

@@ -83,7 +83,10 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
   const clientRole = decodeURIComponent(request.cookies.get('role')?.value || '').toUpperCase();
   const isSuperAdminRole = clientRole.includes('SUPER_ADMIN') || clientRole.includes('SUPERADMIN') || clientRole === 'ADMIN';
 
-  console.log(`[NEXT_API_PROXY] ${method} ${requestedPath} -> NestJS: ${backendPath}`);
+  const debugProxy = process.env.DEBUG_HTTP === 'true' || process.env.NODE_ENV === 'development';
+  if (debugProxy) {
+    console.log(`[NEXT_API_PROXY] ${method} ${requestedPath} -> NestJS: ${backendPath}`);
+  }
 
   try {
     const res = await forwardBackendRequest({
@@ -103,7 +106,9 @@ async function proxy(request: NextRequest, context: { params: Promise<{ path: st
         ...(request.headers.get('user-agent') ? { 'user-agent': request.headers.get('user-agent')!, 'x-client-user-agent': request.headers.get('user-agent')! } : {}),
       }
     });
-    console.log(`[NEXT_API_PROXY_SUCCESS] ${method} ${requestedPath} -> NestJS: ${backendPath} - Status: ${res.status}`);
+    if (debugProxy) {
+      console.log(`[NEXT_API_PROXY_SUCCESS] ${method} ${requestedPath} -> NestJS: ${backendPath} - Status: ${res.status}`);
+    }
     return res;
   } catch (err: any) {
     console.error(`[NEXT_API_PROXY_ERROR] ${method} ${requestedPath} -> NestJS: ${backendPath}:`, err);

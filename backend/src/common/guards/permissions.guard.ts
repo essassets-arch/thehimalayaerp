@@ -18,6 +18,22 @@ interface UserPayload {
 
 @Injectable()
 export class PermissionsGuard implements CanActivate {
+  private static readonly CACHE_TTL_MS = 60_000;
+  private static readonly MAX_CACHE_ENTRIES = 2_000;
+  private static readonly userPermCache = new Map<
+    string,
+    { roleCode: string; permCodes: string[]; expiresAt: number }
+  >();
+  private static readonly rolePermCache = new Map<
+    string,
+    { roleCode: string; permCodes: string[]; expiresAt: number }
+  >();
+
+  static clearCache(): void {
+    PermissionsGuard.userPermCache.clear();
+    PermissionsGuard.rolePermCache.clear();
+  }
+
   constructor(
     private reflector: Reflector,
     private prisma: PrismaService,
@@ -93,47 +109,91 @@ export class PermissionsGuard implements CanActivate {
     );
 
     try {
-      let dbRole: any = null;
+      let dbRoleCodeRaw: string | null = null;
+      let dbPermCodes: string[] = [];
+      const now = Date.now();
 
-      // 1. Primary lookup by user ID (sub)
+      // 1. Primary lookup by user ID (sub) — 60s TTL cache avoids a 4-table JOIN on every API call
       if (user.sub) {
-        const dbUser = await this.prisma.user.findUnique({
-          where: { id: user.sub },
-          include: {
-            role: {
-              include: {
-                rolePermissions: {
-                  include: { permission: true },
+        const cachedUser = PermissionsGuard.userPermCache.get(user.sub);
+        if (cachedUser && cachedUser.expiresAt > now) {
+          dbRoleCodeRaw = cachedUser.roleCode;
+          dbPermCodes = cachedUser.permCodes;
+        } else {
+          const dbUser = await this.prisma.user.findUnique({
+            where: { id: user.sub },
+            select: {
+              role: {
+                select: {
+                  code: true,
+                  rolePermissions: {
+                    select: {
+                      permission: { select: { code: true } },
+                    },
+                  },
                 },
               },
             },
-          },
-        });
-        if (dbUser?.role) {
-          dbRole = dbUser.role;
+          });
+          if (dbUser?.role) {
+            dbRoleCodeRaw = dbUser.role.code || '';
+            dbPermCodes = (dbUser.role.rolePermissions || [])
+              .map((rp) => rp.permission?.code)
+              .filter((c): c is string => Boolean(c));
+            if (PermissionsGuard.userPermCache.size >= PermissionsGuard.MAX_CACHE_ENTRIES) {
+              const firstKey = PermissionsGuard.userPermCache.keys().next().value;
+              if (firstKey) PermissionsGuard.userPermCache.delete(firstKey);
+            }
+            PermissionsGuard.userPermCache.set(user.sub, {
+              roleCode: dbRoleCodeRaw,
+              permCodes: dbPermCodes,
+              expiresAt: now + PermissionsGuard.CACHE_TTL_MS,
+            });
+          }
         }
       }
 
-      // 2. Secondary lookup by role code or name
-      if (!dbRole && user.role) {
-        dbRole = await this.prisma.role.findFirst({
-          where: {
-            OR: [
-              { code: user.role },
-              { code: normalizedRole },
-              { name: user.role },
-            ],
-          },
-          include: {
-            rolePermissions: {
-              include: { permission: true },
+      // 2. Secondary lookup by role code or name (cached 60s)
+      if (!dbRoleCodeRaw && user.role) {
+        const roleCacheKey = `${String(user.role)}::${normalizedRole}`;
+        const cachedRole = PermissionsGuard.rolePermCache.get(roleCacheKey);
+        if (cachedRole && cachedRole.expiresAt > now) {
+          dbRoleCodeRaw = cachedRole.roleCode;
+          dbPermCodes = cachedRole.permCodes;
+        } else {
+          const dbRole = await this.prisma.role.findFirst({
+            where: {
+              OR: [
+                { code: user.role },
+                { code: normalizedRole },
+                { name: user.role },
+              ],
             },
-          },
-        });
+            select: {
+              code: true,
+              rolePermissions: {
+                select: {
+                  permission: { select: { code: true } },
+                },
+              },
+            },
+          });
+          if (dbRole) {
+            dbRoleCodeRaw = dbRole.code || '';
+            dbPermCodes = (dbRole.rolePermissions || [])
+              .map((rp) => rp.permission?.code)
+              .filter((c): c is string => Boolean(c));
+            PermissionsGuard.rolePermCache.set(roleCacheKey, {
+              roleCode: dbRoleCodeRaw,
+              permCodes: dbPermCodes,
+              expiresAt: now + PermissionsGuard.CACHE_TTL_MS,
+            });
+          }
+        }
       }
 
-      if (dbRole) {
-        let dbRoleCode = String(dbRole.code || '')
+      if (dbRoleCodeRaw) {
+        let dbRoleCode = String(dbRoleCodeRaw)
           .toUpperCase()
           .replace(/[\s-]+/g, '_');
         if (
@@ -157,10 +217,8 @@ export class PermissionsGuard implements CanActivate {
           dbRoleCode = 'SALES_EXECUTIVE';
         }
 
-        for (const rp of dbRole.rolePermissions || []) {
-          if (rp.permission?.code) {
-            userPermSet.add(rp.permission.code);
-          }
+        for (const code of dbPermCodes) {
+          userPermSet.add(code);
         }
       }
     } catch (err) {
