@@ -592,6 +592,20 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
     });
 
     socket.on('session:force-logout', (data: { reason?: string; sessionId?: string | null }) => {
+      // Multi-login isolation: if a specific sessionId was terminated, ignore it on OTHER devices logged into the same account
+      if (data?.sessionId) {
+        try {
+          const currentToken = useAuthStore.getState().accessToken;
+          if (currentToken && currentToken.split('.').length === 3) {
+            const payload = JSON.parse(atob(currentToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+            if (payload?.sid && payload.sid !== data.sessionId) {
+              return;
+            }
+          }
+        } catch {
+          // Proceed if token cannot be decoded
+        }
+      }
       try {
         socket.disconnect();
       } catch {

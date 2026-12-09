@@ -290,18 +290,48 @@ export class AuthService {
     }
 
     const now = new Date();
-    const hashedTokens = await this.prisma.refreshSession.findMany({
-      where: { userId: resolvedUserId, revokedAt: null, expiresAt: { gt: now } },
-    });
+    const decodedIncoming = this.jwtService.decode<JwtPayload>(refreshToken);
+    const incomingSid = decodedIncoming?.sid;
 
     let matchedSession: RefreshSession | null = null;
-    for (const session of hashedTokens) {
-      const isMatch = await compareAsync(refreshToken, session.tokenHash).catch(
-        () => false,
-      );
-      if (isMatch) {
-        matchedSession = session;
-        break;
+
+    // Fast O(1) lookup by session ID (supports unlimited concurrent multi-device logins without scanning all sessions!)
+    if (incomingSid) {
+      const directSession = await this.prisma.refreshSession.findFirst({
+        where: {
+          id: incomingSid,
+          userId: resolvedUserId,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+      });
+      if (directSession) {
+        const isMatch = await compareAsync(refreshToken, directSession.tokenHash).catch(
+          () => false,
+        );
+        if (isMatch) {
+          matchedSession = directSession;
+        }
+      }
+    }
+
+    // Fallback scan for legacy refresh tokens without sid
+    if (!matchedSession) {
+      const hashedTokens = await this.prisma.refreshSession.findMany({
+        where: { userId: resolvedUserId, revokedAt: null, expiresAt: { gt: now } },
+        orderBy: { createdAt: 'desc' },
+        take: 25,
+      });
+
+      for (const session of hashedTokens) {
+        if (incomingSid && session.id === incomingSid) continue;
+        const isMatch = await compareAsync(refreshToken, session.tokenHash).catch(
+          () => false,
+        );
+        if (isMatch) {
+          matchedSession = session;
+          break;
+        }
       }
     }
 

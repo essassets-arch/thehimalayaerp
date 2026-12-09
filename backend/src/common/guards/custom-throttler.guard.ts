@@ -30,6 +30,11 @@ export class CustomThrottlerGuard extends ThrottlerGuard {
   }
 
   protected override getTracker(req: any): Promise<string> {
+    // Track per session ID (sid) when available so multiple devices logged into the SAME
+    // shared department account (e.g. hr@, dispatch@, production@) each get their own quota!
+    if (req.user?.sid) {
+      return Promise.resolve(`session_${req.user.sid}`);
+    }
     if (req.user?.sub) {
       return Promise.resolve(`user_${req.user.sub}`);
     }
