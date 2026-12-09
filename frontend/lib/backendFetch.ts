@@ -7,6 +7,7 @@
  */
 
 import { useAuthStore } from '@/store/authStore';
+import { loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
 
 type BackendFetchInit = {
   method?: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
@@ -270,48 +271,34 @@ async function tryRefreshTokenDetailed(): Promise<RefreshOutcome> {
 
   refreshingPromise = (async (): Promise<RefreshOutcome> => {
     try {
-      const savedRefresh =
-        typeof window !== 'undefined'
-          ? window.localStorage.getItem('himalaya_refresh_token')
-          : null;
-      const headers: Record<string, string> = {};
-      if (savedRefresh) {
-        headers['x-refresh-token'] = savedRefresh;
-      }
-      if (current && !current.startsWith('demo-token-')) {
-        headers['Authorization'] = `Bearer ${current}`;
+      const persisted = await loadPersistentSession();
+      const probe = await probeServerSessionWithRetry({
+        accessToken: current || persisted?.accessToken,
+        refreshToken: persisted?.refreshToken,
+        retries: 2,
+      });
+
+      if (probe.status === 'authenticated' && probe.accessToken) {
+        const authState = useAuthStore.getState();
+        if (probe.user && !authState.user) {
+          const rawRole = typeof probe.user.role === 'string' ? probe.user.role : probe.user.role?.code || '';
+          authState.login(rawRole, { ...probe.user, roleCode: rawRole }, probe.accessToken, probe.refreshToken);
+        } else {
+          authState.setAccessToken(probe.accessToken);
+          savePersistentSession({
+            accessToken: probe.accessToken,
+            refreshToken: probe.refreshToken,
+            user: probe.user || authState.user,
+            role: authState.role,
+          });
+        }
+        return 'refreshed';
       }
 
-      const res = await fetch('/api/backend/auth/session', {
-        method: 'GET',
-        headers,
-        credentials: 'include',
-        cache: 'no-store',
-      });
-      if (res.ok) {
-        const json = await res.json();
-        const data = json?.data || json || {};
-        if (data.authenticated && data.accessToken) {
-          const authState = useAuthStore.getState();
-          if (data.refreshToken && typeof window !== 'undefined') {
-            try {
-              window.localStorage.setItem('himalaya_refresh_token', data.refreshToken);
-            } catch {}
-          }
-          if (data.user && !authState.user) {
-            const rawRole = typeof data.user.role === 'string' ? data.user.role : data.user.role?.code || '';
-            authState.login(rawRole, { ...data.user, roleCode: rawRole }, data.accessToken, data.refreshToken);
-          } else {
-            authState.setAccessToken(data.accessToken);
-          }
-          return 'refreshed';
-        }
-        return 'unauthorized';
+      if (probe.status === 'network_error') {
+        return 'transient_error';
       }
-      if (res.status === 401 || res.status === 403) {
-        return 'unauthorized';
-      }
-      return 'transient_error';
+      return 'unauthorized';
     } catch {
       return 'transient_error';
     } finally {

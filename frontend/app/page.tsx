@@ -3,6 +3,7 @@
 import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
+import { loadPersistentSession, probeServerSessionWithRetry } from '@/lib/persistentSession';
 
 function getDefaultPath(role: any): string {
   const roleStr = typeof role === 'object' ? String(role?.code || role?.role || role?.name || '') : String(role || '');
@@ -51,43 +52,55 @@ function getDefaultPath(role: any): string {
 
 export default function Home() {
   const router = useRouter();
-  const { isAuthenticated, user, role, accessToken } = useAuthStore();
+  const { isAuthenticated, user, role, accessToken, login } = useAuthStore();
 
   useEffect(() => {
-    const effectiveToken =
-      accessToken ||
-      (typeof window !== 'undefined'
-        ? localStorage.getItem('token') ||
-          localStorage.getItem('himalaya_token') ||
-          sessionStorage.getItem('token')
-        : null);
+    let cancelled = false;
 
-    const effectiveUser =
-      user ||
-      (typeof window !== 'undefined'
-        ? (() => {
-            try {
-              const raw =
-                localStorage.getItem('erpUser') ||
-                sessionStorage.getItem('erpUser');
-              return raw ? JSON.parse(raw) : null;
-            } catch {
-              return null;
-            }
-          })()
-        : null);
+    async function bootstrap() {
+      const persisted = await loadPersistentSession();
+      const effectiveToken = accessToken || persisted?.accessToken || null;
+      const effectiveUser = user || persisted?.user || null;
+      const effectiveRefresh = persisted?.refreshToken || null;
 
-    if (
-      effectiveToken &&
-      !effectiveToken.startsWith('demo-token-') &&
-      (isAuthenticated || effectiveUser)
-    ) {
-      const targetRole = (effectiveUser?.role || role || '') as string;
-      router.replace(getDefaultPath(targetRole));
-    } else {
+      if (
+        effectiveToken &&
+        !effectiveToken.startsWith('demo-token-') &&
+        (isAuthenticated || effectiveUser)
+      ) {
+        if (!accessToken || !user) {
+          const targetRole = String(effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '');
+          login(targetRole, effectiveUser || { role: targetRole }, effectiveToken, effectiveRefresh);
+        }
+        const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '';
+        if (!cancelled) router.replace(getDefaultPath(targetRole));
+        return;
+      }
+
+      // Recover 30-day session from httpOnly cookie or IndexedDB refresh token (handles Android APK WebView restart)
+      const probe = await probeServerSessionWithRetry({
+        accessToken: effectiveToken,
+        refreshToken: effectiveRefresh,
+      });
+
+      if (cancelled) return;
+
+      if (probe.status === 'authenticated' && probe.accessToken) {
+        const restoredUser = probe.user || effectiveUser || {};
+        const rawRole = typeof restoredUser.role === 'object'
+          ? (restoredUser.role?.code || restoredUser.role?.name || '')
+          : String(restoredUser.roleCode || restoredUser.role || role || persisted?.role || '');
+        login(rawRole, { ...restoredUser, roleCode: rawRole }, probe.accessToken, probe.refreshToken);
+        router.replace(getDefaultPath(rawRole));
+        return;
+      }
+
       router.replace('/login');
     }
-  }, [isAuthenticated, accessToken, user, role, router]);
+
+    bootstrap();
+    return () => { cancelled = true; };
+  }, [isAuthenticated, accessToken, user, role, router, login]);
 
   return (
     <div

@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
+import { loadPersistentSession, probeServerSessionWithRetry } from '@/lib/persistentSession';
 import { KeyRound, Mail, ShieldCheck, Eye, EyeOff, Lock } from 'lucide-react';
 
 function extractRoleString(rawRole: any): string {
@@ -174,58 +175,51 @@ export default function LoginPage() {
         }
       }
 
-      const effectiveToken = accessToken || (typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('himalaya_token') || sessionStorage.getItem('token')) : null);
-      const effectiveUser = user || (typeof window !== 'undefined' ? (() => {
-        try {
-          const raw = localStorage.getItem('erpUser') || sessionStorage.getItem('erpUser');
-          return raw ? JSON.parse(raw) : null;
-        } catch { return null; }
-      })() : null);
+      // Recover saved 30-day session from localStorage, cookies, IndexedDB, or Cache Storage (survives Android APK kills)
+      const persisted = await loadPersistentSession();
+      const effectiveToken = accessToken || persisted?.accessToken || null;
+      const effectiveUser = user || persisted?.user || null;
+      const savedRefresh = persisted?.refreshToken || null;
 
       if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken) && (isAuthenticated || effectiveUser)) {
-        const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || '';
-        const targetPath = getDefaultPath(targetRole);
-        router.replace(targetPath);
+        const rawRoleCode = extractRoleString(effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '');
+        const friendlyRole = toFriendlyRole(rawRoleCode, effectiveUser?.email);
+        if (!accessToken || !user) {
+          login(
+            friendlyRole,
+            { ...(effectiveUser || {}), role: friendlyRole, roleCode: rawRoleCode },
+            effectiveToken,
+            savedRefresh,
+          );
+        }
+        const targetPath = getDefaultPath(rawRoleCode || friendlyRole);
+        if (!cancelled) router.replace(targetPath);
         return;
       }
 
-      // Non-throwing 30-day session restore check via GET /auth/session (always HTTP 200 — zero 401 console errors)
-      try {
-        const savedRefresh = typeof window !== 'undefined' ? localStorage.getItem('himalaya_refresh_token') : null;
-        const headers: Record<string, string> = {};
-        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
-        if (effectiveToken && !effectiveToken.startsWith('demo-token-')) {
-          headers['Authorization'] = `Bearer ${effectiveToken}`;
-        }
+      // Non-throwing 30-day session restore check via GET /auth/session with retry on Android Doze network wake-up
+      const probe = await probeServerSessionWithRetry({
+        accessToken: effectiveToken,
+        refreshToken: savedRefresh,
+        retries: 2,
+      });
 
-        const sessionRes = await fetch('/api/backend/auth/session', {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (sessionRes.ok) {
-          const json = await sessionRes.json().catch(() => null);
-          const data = json?.data || json || {};
-          const restoredToken = data.accessToken;
-          const restoredUser = data.user || effectiveUser;
-          if (data.authenticated && restoredToken && !restoredToken.startsWith('demo-token-') && restoredUser) {
-            const rawRoleCode = extractRoleString(restoredUser.roleCode || restoredUser.role);
-            const friendlyRole = toFriendlyRole(rawRoleCode, restoredUser.email);
-            login(
-              friendlyRole,
-              { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode },
-              restoredToken,
-              data.refreshToken || savedRefresh,
-            );
-            if (!cancelled) {
-              router.replace(getDefaultPath(rawRoleCode || friendlyRole));
-            }
-            return;
-          }
+      if (cancelled) return;
+
+      if (probe.status === 'authenticated' && probe.accessToken) {
+        const restoredUser = probe.user || effectiveUser;
+        if (restoredUser) {
+          const rawRoleCode = extractRoleString(restoredUser.roleCode || restoredUser.role || persisted?.role);
+          const friendlyRole = toFriendlyRole(rawRoleCode, restoredUser.email);
+          login(
+            friendlyRole,
+            { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode },
+            probe.accessToken,
+            probe.refreshToken || savedRefresh,
+          );
+          router.replace(getDefaultPath(rawRoleCode || friendlyRole));
+          return;
         }
-      } catch {
-        // Ignore network error and show login form
       }
 
       if (!cancelled) setCheckingSession(false);

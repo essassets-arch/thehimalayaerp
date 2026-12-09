@@ -103,6 +103,7 @@ export class AuthController {
     };
     const refreshToken =
       reqWithMeta.cookies?.refreshToken ||
+      reqWithMeta.cookies?.himalaya_refresh_token ||
       (req.headers['x-refresh-token'] as string) ||
       undefined;
     const authHeader = req.headers.authorization;
@@ -157,6 +158,7 @@ export class AuthController {
     };
     const refreshToken =
       reqWithMeta.cookies?.refreshToken ||
+      reqWithMeta.cookies?.himalaya_refresh_token ||
       body?.refreshToken ||
       (req.headers['x-refresh-token'] as string) ||
       undefined;
@@ -215,6 +217,7 @@ export class AuthController {
     };
     const refreshToken =
       reqWithMeta.cookies?.refreshToken ||
+      reqWithMeta.cookies?.himalaya_refresh_token ||
       (req.headers['x-refresh-token'] as string) ||
       undefined;
     const authHeader = req.headers.authorization;

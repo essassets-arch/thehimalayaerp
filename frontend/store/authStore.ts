@@ -1,5 +1,11 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
+import {
+  readCookieValue,
+  setPersistentCookie,
+  savePersistentSession,
+  clearPersistentSession,
+} from '@/lib/persistentSession';
 
 type UserRole = string | null;
 
@@ -38,21 +44,6 @@ const safeLocalStorage: StateStorage = {
   setItem: (name, value) => window.localStorage.setItem(name, value),
   removeItem: (name) => window.localStorage.removeItem(name),
 };
-
-function readCookieValue(name: string): string | null {
-  if (typeof document === 'undefined') return null;
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${escaped}=([^;]*)`));
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-function setPersistentCookie(name: string, value: string, maxAgeSeconds = 30 * 24 * 60 * 60) {
-  if (typeof document === 'undefined') return;
-  const expires = new Date(Date.now() + maxAgeSeconds * 1000).toUTCString();
-  const secureFlag =
-    typeof window !== 'undefined' && window.location.protocol === 'https:' ? '; Secure' : '';
-  document.cookie = `${name}=${value}; path=/; max-age=${maxAgeSeconds}; expires=${expires}; SameSite=Lax${secureFlag}`;
-}
 
 function getInitialAuthState(): { user: AuthUser | null; role: UserRole; isAuthenticated: boolean; accessToken: string | null } {
   if (typeof window === 'undefined') {
@@ -114,25 +105,8 @@ export const useAuthStore = create<AuthState>()(
             localStorage.removeItem('current-sales-user');
             localStorage.removeItem('himalaya-erp-store');
 
-            sessionStorage.setItem('token', accessToken);
-            sessionStorage.setItem('himalaya_token', accessToken);
-            sessionStorage.setItem('erpUser', JSON.stringify(user));
-            localStorage.setItem('token', accessToken);
-            localStorage.setItem('himalaya_token', accessToken);
-            localStorage.setItem('erpUser', JSON.stringify(user));
-            if (refreshToken) {
-              localStorage.setItem('himalaya_refresh_token', refreshToken);
-            }
-
-            // Sync 30-day persistent cookies for server/middleware/proxy route accessibility
-            const maxAge = 30 * 24 * 60 * 60; // 30 days
-            setPersistentCookie('accessToken', accessToken, maxAge);
-            setPersistentCookie('token', accessToken, maxAge);
-            setPersistentCookie('himalaya_token', accessToken, maxAge);
-            if (role) {
-              const roleStr = typeof role === 'object' ? (role as any)?.code || (role as any)?.role || '' : String(role);
-              setPersistentCookie('role', encodeURIComponent(roleStr), maxAge);
-            }
+            // Mirror across all 4 persistent layers (localStorage + 30d cookies + IndexedDB + Cache API)
+            savePersistentSession({ accessToken, refreshToken, user, role });
 
             // Clear previous user's notifications to guarantee strict isolation
             try {
@@ -148,14 +122,12 @@ export const useAuthStore = create<AuthState>()(
       setAccessToken: (token) => {
         if (typeof window !== 'undefined') {
           if (token) {
-            sessionStorage.setItem('token', token);
-            sessionStorage.setItem('himalaya_token', token);
-            localStorage.setItem('token', token);
-            localStorage.setItem('himalaya_token', token);
-            const maxAge = 30 * 24 * 60 * 60; // 30 days
-            setPersistentCookie('accessToken', token, maxAge);
-            setPersistentCookie('token', token, maxAge);
-            setPersistentCookie('himalaya_token', token, maxAge);
+            const current = useAuthStore.getState();
+            savePersistentSession({
+              accessToken: token,
+              user: current.user,
+              role: current.role,
+            });
           } else {
             sessionStorage.removeItem('token');
             sessionStorage.removeItem('himalaya_token');
@@ -185,6 +157,7 @@ export const useAuthStore = create<AuthState>()(
               useNotificationStore.getState().clearNotifications();
             } catch (err) {}
 
+            clearPersistentSession();
             sessionStorage.clear();
             localStorage.removeItem('token');
             localStorage.removeItem('himalaya_token');

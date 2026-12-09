@@ -15,6 +15,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
+import { loadPersistentSession, probeServerSessionWithRetry } from '@/lib/persistentSession';
 
 /** 
  * Maps route prefixes → roles that are allowed.
@@ -82,73 +83,59 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         return;
       }
 
-      // Case 1: Valid non-expired token in memory or persisted in storage — allow render
-      const effectiveToken = accessToken || (typeof window !== 'undefined' ? (localStorage.getItem('token') || localStorage.getItem('himalaya_token') || sessionStorage.getItem('token')) : null);
+      // Case 1: Recover from memory, localStorage, cookies, IndexedDB, or Cache Storage (survives Android APK kills)
+      const persisted = await loadPersistentSession();
+      const effectiveToken = accessToken || persisted?.accessToken || null;
+      const effectiveUser = user || persisted?.user || null;
+      const savedRefresh = persisted?.refreshToken || null;
+
       if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken)) {
-        if (!accessToken) setAccessToken(effectiveToken);
+        if (!accessToken || (!user && effectiveUser)) {
+          const resolvedRole = getUserRoleName(effectiveUser?.role || persisted?.role || role);
+          const rawCode = typeof effectiveUser?.role === 'string'
+            ? (effectiveUser?.roleCode || effectiveUser.role)
+            : (effectiveUser?.role?.code || resolvedRole);
+          if (effectiveUser && !user) {
+            useAuthStore.getState().login(resolvedRole, { ...effectiveUser, role: resolvedRole, roleCode: rawCode }, effectiveToken, savedRefresh);
+          } else if (!accessToken) {
+            setAccessToken(effectiveToken);
+          }
+        }
         if (!cancelled) setStatus('allowed');
         return;
       }
 
-      // Case 2: Token missing or expired — always attempt silent refresh via 30-day httpOnly refreshToken cookie
-      const effectiveUser = user || (typeof window !== 'undefined' ? (() => {
-        try {
-          const raw = localStorage.getItem('erpUser') || sessionStorage.getItem('erpUser');
-          return raw ? JSON.parse(raw) : null;
-        } catch { return null; }
-      })() : null);
+      // Case 2: Token missing or expired — silently restore from server with retry on Android Doze wake-up
+      const probe = await probeServerSessionWithRetry({
+        accessToken: effectiveToken,
+        refreshToken: savedRefresh,
+        retries: 2,
+      });
 
-      try {
-        const savedRefresh =
-          typeof window !== 'undefined'
-            ? localStorage.getItem('himalaya_refresh_token')
-            : null;
-        const headers: Record<string, string> = {};
-        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
-        if (effectiveToken && !effectiveToken.startsWith('demo-token-')) {
-          headers['Authorization'] = `Bearer ${effectiveToken}`;
-        }
+      if (cancelled) return;
 
-        const res = await fetch('/api/backend/auth/session', {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const data = json?.data || json || {};
-          const newToken = data.accessToken;
-          if (data.authenticated && newToken && !newToken.startsWith('demo-token-')) {
-            if (data.refreshToken && typeof window !== 'undefined') {
-              try {
-                localStorage.setItem('himalaya_refresh_token', data.refreshToken);
-              } catch {}
-            }
-            if (data.user && !effectiveUser) {
-              const refreshedRole = getUserRoleName(data.user.role);
-              const rawCode = typeof data.user.role === 'string' ? data.user.role : data.user.role?.code || refreshedRole;
-              useAuthStore.getState().login(refreshedRole, { ...data.user, role: refreshedRole, roleCode: rawCode }, newToken, data.refreshToken || savedRefresh);
-            } else {
-              setAccessToken(newToken);
-            }
-            if (!cancelled) setStatus('allowed');
-            return;
-          }
-        } else if (res.status >= 500 && effectiveUser && effectiveToken) {
-          // Transient backend restart — keep saved 30-day session intact instead of auto-logging out
-          if (!cancelled) setStatus('allowed');
-          return;
+      if (probe.status === 'authenticated' && probe.accessToken) {
+        const restoredUser = probe.user || effectiveUser;
+        if (restoredUser && !user) {
+          const refreshedRole = getUserRoleName(restoredUser.role || persisted?.role);
+          const rawCode = typeof restoredUser.role === 'string'
+            ? (restoredUser.roleCode || restoredUser.role)
+            : (restoredUser.role?.code || refreshedRole);
+          useAuthStore.getState().login(refreshedRole, { ...restoredUser, role: refreshedRole, roleCode: rawCode }, probe.accessToken, probe.refreshToken || savedRefresh);
+        } else {
+          setAccessToken(probe.accessToken);
         }
-      } catch {
-        // Network blip when user already has a saved session — keep session intact
-        if (effectiveUser && effectiveToken && !isJwtExpired(effectiveToken)) {
-          if (!cancelled) setStatus('allowed');
-          return;
-        }
+        if (!cancelled) setStatus('allowed');
+        return;
       }
 
-      // Case 3: No valid JWT token and refresh explicitly unavailable → redirect to login
+      // NEVER wipe a saved 30-day login on a transient network wake-up / Doze / 5xx error!
+      if (probe.status === 'network_error' && (effectiveUser || effectiveToken || savedRefresh)) {
+        if (!cancelled) setStatus('allowed');
+        return;
+      }
+
+      // Case 3: Server explicitly confirmed unauthenticated → redirect to login
       logout();
       if (!cancelled) setStatus('denied');
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
@@ -206,36 +193,20 @@ export default function AuthGuard({ children }: AuthGuardProps) {
   // Listen to global 401 unauthorized event from legacy API interceptors — verify via /auth/session BEFORE logging out
   useEffect(() => {
     const handleUnauthorized = async () => {
-      try {
-        const savedRefresh = typeof window !== 'undefined' ? localStorage.getItem('himalaya_refresh_token') : null;
-        const currentToken = useAuthStore.getState().accessToken;
-        const headers: Record<string, string> = {};
-        if (savedRefresh) headers['x-refresh-token'] = savedRefresh;
-        if (currentToken && !currentToken.startsWith('demo-token-')) {
-          headers['Authorization'] = `Bearer ${currentToken}`;
-        }
-        const res = await fetch('/api/backend/auth/session', {
-          method: 'GET',
-          headers,
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const json = await res.json();
-          const data = json?.data || json || {};
-          if (data.authenticated && data.accessToken && !data.accessToken.startsWith('demo-token-')) {
-            if (data.refreshToken) {
-              try { localStorage.setItem('himalaya_refresh_token', data.refreshToken); } catch {}
-            }
-            setAccessToken(data.accessToken);
-            return;
-          }
-        } else if (res.status >= 500) {
-          // Never force logout during temporary server restart
-          return;
-        }
-      } catch {
-        // Network glitch — keep saved login intact
+      const persisted = await loadPersistentSession();
+      const probe = await probeServerSessionWithRetry({
+        accessToken: useAuthStore.getState().accessToken || persisted?.accessToken,
+        refreshToken: persisted?.refreshToken,
+        retries: 2,
+      });
+
+      if (probe.status === 'authenticated' && probe.accessToken) {
+        setAccessToken(probe.accessToken);
+        return;
+      }
+
+      if (probe.status === 'network_error') {
+        // Never wipe saved 30-day login on mobile network wake-up / transient server restart
         return;
       }
 
