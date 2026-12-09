@@ -20,6 +20,25 @@ export function hasPermission(
     return true;
   }
 
+  // Fallback for Plant Head accounts whose persisted user object predates permissions hydration
+  if (
+    role === 'PLANT_HEAD' &&
+    [
+      'admin.planthead.read',
+      'planthead.read',
+      'plant-head.read',
+      'planthead.dashboard.read',
+      'sales.orders.read',
+      'production.plan.read',
+      'production.plans.read',
+      'production.workorder.read',
+      'production.workorders.read',
+      'procurement.indents.read',
+    ].includes(permission)
+  ) {
+    return true;
+  }
+
   const PERMISSION_ALIASES: Record<string, string[]> = {
     'sales.leads.read': ['sales.leads.read', 'crm.leads.read', 'sales.read', 'sales.leads.manage'],
     'sales.customers.read': ['sales.customers.read', 'sales.read', 'sales.orders.read'],

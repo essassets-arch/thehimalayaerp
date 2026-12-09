@@ -4784,12 +4784,34 @@ export class PlantHeadService {
   async getIncomingOrders(companyId: string) {
     const orders = await this.prisma.salesOrder.findMany({
       where: {
-        customer: { companyId },
-        workflowState: {
-          code: {
-            in: ['SENT_TO_PLANT', 'SENT_TO_PLANT_HEAD', 'SEND_TO_PLANT'],
+        deletedAt: null,
+        ...(companyId ? { customer: { companyId } } : {}),
+        OR: [
+          {
+            workflowState: {
+              code: {
+                in: [
+                  'SENT_TO_PLANT',
+                  'SENT_TO_PLANT_HEAD',
+                  'SEND_TO_PLANT',
+                  'CONFIRMED',
+                  'PENDING_APPROVAL',
+                  'SUBMITTED',
+                  'PLANT_APPROVED',
+                ],
+              },
+            },
           },
-        },
+          {
+            status: {
+              in: [
+                SalesOrderStatus.SENT_TO_PLANT,
+                SalesOrderStatus.CONFIRMED,
+                SalesOrderStatus.PLANT_APPROVED,
+              ],
+            },
+          },
+        ],
       },
       include: {
         customer: true,
@@ -4836,12 +4858,34 @@ export class PlantHeadService {
   async getPlanningOrders(companyId: string) {
     const orders = await this.prisma.salesOrder.findMany({
       where: {
-        customer: { companyId },
-        workflowState: {
-          code: {
-            in: ['PLANT_APPROVED', 'READY_FOR_PRODUCTION', 'IN_PRODUCTION'],
+        deletedAt: null,
+        ...(companyId ? { customer: { companyId } } : {}),
+        OR: [
+          {
+            workflowState: {
+              code: {
+                in: [
+                  'PLANT_APPROVED',
+                  'PLANT_HEAD_ACCEPTED',
+                  'READY_FOR_PRODUCTION',
+                  'IN_PRODUCTION',
+                  'PRODUCTION_PLANNED',
+                  'COMPLETED',
+                ],
+              },
+            },
           },
-        },
+          {
+            status: {
+              in: [
+                SalesOrderStatus.PLANT_APPROVED,
+                SalesOrderStatus.READY_FOR_PRODUCTION,
+                SalesOrderStatus.IN_PRODUCTION,
+                SalesOrderStatus.COMPLETED,
+              ],
+            },
+          },
+        ],
       },
       include: {
         customer: true,

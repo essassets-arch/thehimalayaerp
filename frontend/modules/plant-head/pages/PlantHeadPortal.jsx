@@ -17,7 +17,7 @@ import { productionService } from '../../../services/production.service';
 import { productService } from '../../../services/product.service';
 import { apiClient } from '../../../lib/apiClient';
 import { backendFetch } from '../../../lib/backendFetch';
-import { hasPermission } from '../../../services/permissions/permissionService';
+import { hasPermission, isPlantHead } from '../../../services/permissions/permissionService';
 import DataTable from '../../../shared/components/DataTable';
 import StatusBadge from '../../../shared/components/StatusBadge';
 import { ChevronLeft, ChevronRight, Search, Download, Edit3, Trash2, Box, Package, Plus, ShieldAlert, ArrowRight, X, User, BarChart2, Activity, Settings, Truck, ClipboardList, CheckCircle2, Clock, Upload, ArrowLeft, ClipboardCheck, AlertTriangle, Pencil, Layers, BarChart3, TrendingUp, Percent, AlertCircle, AlertOctagon, Loader2, FileText, DollarSign, RefreshCw, ShieldCheck, Filter, Lock, Eye } from 'lucide-react';
@@ -327,7 +327,12 @@ export default function PlantHeadPortal({ overrideView } = {}) {
   const { data: persistedMaterialRequests = [] } = useMaterialRequests();
   const { salesOrders: backendSalesOrders, loadSalesOrders } = useSalesBackend();
   const { user } = useAuth();
-  const canReadSalesOrders = hasPermission(user, 'sales.orders.read') || hasPermission(user, 'planthead.read') || hasPermission(user, 'plant-head.read') || hasPermission(user, 'admin.planthead.read');
+  const canReadSalesOrders =
+    isPlantHead(user?.role) ||
+    hasPermission(user, 'sales.orders.read') ||
+    hasPermission(user, 'planthead.read') ||
+    hasPermission(user, 'plant-head.read') ||
+    hasPermission(user, 'admin.planthead.read');
   const showToast = useNotificationStore(s => s.showToast);
   const globalSearch = useSearchStore(s => s.globalSearch);
   const o2p = useO2PWorkflow();
@@ -465,14 +470,46 @@ export default function PlantHeadPortal({ overrideView } = {}) {
     }
   };
 
+  const fetchDirectPlantHeadOrders = useCallback(async () => {
+    try {
+      const [incomingRes, planningRes] = await Promise.allSettled([
+        backendFetch('/api/backend/plant-head/incoming-orders', { cacheTtlMs: 0 }),
+        backendFetch('/api/backend/plant-head/planning', { cacheTtlMs: 0 }),
+      ]);
+      const unwrap = (res) => {
+        if (res.status !== 'fulfilled') return [];
+        const val = res.value;
+        if (Array.isArray(val)) return val;
+        if (Array.isArray(val?.data)) return val.data;
+        return [];
+      };
+      const combined = [...unwrap(incomingRes), ...unwrap(planningRes)];
+      if (combined.length > 0) {
+        const seen = new Set();
+        const deduped = combined.filter((o) => {
+          const key = String(o?.id || o?.orderNumber || o?.orderNo || '');
+          if (!key || seen.has(key)) return false;
+          seen.add(key);
+          return true;
+        });
+        setDirectBackendOrders(deduped);
+      } else {
+        setDirectBackendOrders([]);
+      }
+    } catch (err) {
+      console.error('Failed to fetch Plant Head orders directly', err);
+    }
+  }, []);
+
   useEffect(() => {
     if (canReadSalesOrders && (currentView === 'incoming-orders' || currentView === 'planning')) {
+      void fetchDirectPlantHeadOrders();
       void loadSalesOrders();
       void fetchWorkOrders();
     } else if (!canReadSalesOrders) {
       setDirectBackendOrders([]);
     }
-  }, [canReadSalesOrders, currentView, loadSalesOrders]);
+  }, [canReadSalesOrders, currentView, fetchDirectPlantHeadOrders, loadSalesOrders]);
 
   const orders = useMemo(() => [...directBackendOrders, ...(backendSalesOrders || []), ...salesOrdersStore]
     .filter((order, index, all) =>
@@ -977,6 +1014,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
           await syncData();
           await fetchPlanningOrders();
           await fetchWorkOrders();
+          await fetchDirectPlantHeadOrders();
           await loadSalesOrders();
 
           setShowPlanningModal(false);
@@ -3283,9 +3321,8 @@ export default function PlantHeadPortal({ overrideView } = {}) {
           } catch (e) {
             console.warn('Could not sync local store:', e);
           }
+          await fetchDirectPlantHeadOrders();
           await loadSalesOrders();
-          const refreshed = await backendFetch('/api/backend/sales/orders?page=1&pageSize=100');
-          setDirectBackendOrders(Array.isArray(refreshed) ? refreshed : refreshed?.data || []);
         } else {
           useERPStore.getState().acceptOrderByPlantHead(order.id || order.orderNo, { remarks }, user?.name || 'Plant Head');
         }
@@ -3338,9 +3375,8 @@ export default function PlantHeadPortal({ overrideView } = {}) {
           } catch (e) {
             console.warn('Could not sync local store:', e);
           }
+          await fetchDirectPlantHeadOrders();
           await loadSalesOrders();
-          const refreshed = await backendFetch('/api/backend/sales/orders?page=1&pageSize=100');
-          setDirectBackendOrders(Array.isArray(refreshed) ? refreshed : refreshed?.data || []);
         } else {
           try {
             useERPStore.getState().rejectOrderByPlantHead?.(order.id || order.orderNo, { remarks }, user?.name || 'Plant Head');
@@ -3811,11 +3847,17 @@ export default function PlantHeadPortal({ overrideView } = {}) {
         };
       })
       .filter(order => {
-        const hasPendingFulfillment = Array.isArray(order.items) && order.items.some(item => {
-          const f = item.fulfillment || {};
-          return Number(f.pendingDirectDispatchQty || f.fgAllocatableQty || 0) > 0 ||
-                 Number(f.pendingProductionQty || f.productionRequiredQty || 0) > 0;
-        });
+        const itemsList = Array.isArray(order.items) && order.items.length > 0
+          ? order.items
+          : (Array.isArray(order.detailedItems) ? order.detailedItems : []);
+        const hasAnyFulfillmentMeta = itemsList.some(item => item && item.fulfillment && typeof item.fulfillment === 'object');
+        const hasPendingFulfillment = hasAnyFulfillmentMeta
+          ? itemsList.some(item => {
+              const f = item.fulfillment || {};
+              return Number(f.pendingDirectDispatchQty || f.fgAllocatableQty || 0) > 0 ||
+                     Number(f.pendingProductionQty || f.productionRequiredQty || 0) > 0;
+            })
+          : (!order.workOrder && !order.productionPlan && !['READY_FOR_PRODUCTION', 'IN_PRODUCTION', 'PRODUCTION_PLANNED', 'COMPLETED'].includes(String(order.workflowStatus || order.status || '').toUpperCase()));
         const isPlanned = !hasPendingFulfillment;
 
         if (planningViewTab === 'history') return isPlanningHistoryOrder(order);

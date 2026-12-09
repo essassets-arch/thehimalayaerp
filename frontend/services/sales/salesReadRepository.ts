@@ -12,6 +12,10 @@ export interface SalesOrderItem {
   replacedQuantity: number;
   availableForReturn?: number;
   availableForReplacement?: number;
+  isTrading?: boolean;
+  productType?: string;
+  dispatchCategory?: string;
+  product?: any;
   fulfillment?: {
     orderedQty: number;
     availableFG: number;
@@ -23,6 +27,7 @@ export interface SalesOrderItem {
     pendingDirectDispatchQty?: number;
     pendingProductionQty?: number;
     fulfillmentState?: string;
+    isTrading?: boolean;
   };
   specifications?: any;
   taxRate?: number;
@@ -93,6 +98,8 @@ export interface SalesOrder {
   balanceAmount?: number;
   closureStatus: string;
   planningStatus?: string;
+  workflowStateCode?: string;
+  acceptedByPlantHeadAt?: string | null;
   dispatchCategory?: string;
   productionTargetDate?: string | null;
   targetDate?: string | null;

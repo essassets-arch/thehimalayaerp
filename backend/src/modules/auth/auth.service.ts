@@ -268,6 +268,7 @@ export class AuthService {
       name: string;
       role: string;
       companyId: string;
+      permissions: string[];
     };
   }> {
     if (!refreshToken) {
@@ -353,6 +354,11 @@ export class AuthService {
     });
     this.sessionSecurity?.recordSessionActive(sessionId);
 
+    const permissions = await this.usersService.ensureDefaultPermissions(
+      user.role.id,
+      user.role.code,
+    );
+
     return {
       accessToken: tokens.accessToken,
       refreshToken: finalRefreshToken,
@@ -362,6 +368,7 @@ export class AuthService {
         name: user.name,
         role: user.role.code,
         companyId: user.companyId,
+        permissions,
       },
     };
   }
@@ -388,6 +395,7 @@ export class AuthService {
       name: string;
       role: string;
       companyId: string;
+      permissions: string[];
     };
   }> {
     const refreshSecret =
@@ -464,6 +472,10 @@ export class AuthService {
                 .catch(() => {});
               this.sessionSecurity?.recordSessionActive(verified.sid);
             }
+            const permissions = await this.usersService.ensureDefaultPermissions(
+              user.role.id,
+              user.role.code,
+            );
             return {
               authenticated: true,
               accessToken: candidateAt,
@@ -473,6 +485,7 @@ export class AuthService {
                 name: user.name,
                 role: user.role.code,
                 companyId: user.companyId,
+                permissions,
               },
             };
           }
