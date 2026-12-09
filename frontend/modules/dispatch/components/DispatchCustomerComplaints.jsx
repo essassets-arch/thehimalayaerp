@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import Swal from 'sweetalert2';
 import {
   Package,
@@ -22,6 +22,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { backendFetch } from '@/lib/backendFetch';
+import PaginationControl from '@/shared/components/PaginationControl';
 
 const formatCurrency = (val) => {
   const num = Number(val || 0);
@@ -274,6 +275,21 @@ export default function DispatchCustomerComplaints({ portalTitle = 'Dispatch' })
   const pendingCount = complaintsList.filter((c) => c?.status === 'DISPATCH_PENDING').length;
   const completedCount = complaintsList.filter((c) => c?.status && c.status !== 'DISPATCH_PENDING').length;
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, searchQuery, pageSize]);
+
+  const totalPages = pageSize >= 99999 ? 1 : Math.ceil(filteredComplaints.length / pageSize) || 1;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const paginatedComplaints = useMemo(() => {
+    if (pageSize >= 99999) return filteredComplaints;
+    const start = (safePage - 1) * pageSize;
+    return filteredComplaints.slice(start, start + pageSize);
+  }, [filteredComplaints, safePage, pageSize]);
+
   if (!mounted) {
     return (
       <div style={{ padding: '20px 24px', width: '100%', maxWidth: '100%', boxSizing: 'border-box', minWidth: 0 }}>
@@ -421,7 +437,7 @@ export default function DispatchCustomerComplaints({ portalTitle = 'Dispatch' })
                   </td>
                 </tr>
               ) : (
-                filteredComplaints.map((c) => {
+                paginatedComplaints.map((c) => {
                   const isPending = c.status === 'DISPATCH_PENDING';
                   const itemsCount = c.items?.length || 1;
                   const firstItem = c.items?.[0];
@@ -522,6 +538,24 @@ export default function DispatchCustomerComplaints({ portalTitle = 'Dispatch' })
             </tbody>
           </table>
         </div>
+        {!loading && filteredComplaints.length > 0 && (
+          <PaginationControl
+            currentPage={safePage}
+            totalPages={totalPages}
+            totalItems={filteredComplaints.length}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 25, 50, 100, 'all']}
+            themeColor="#2F4375"
+            onPageChange={(page) => {
+              setCurrentPage(page);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setCurrentPage(1);
+            }}
+          />
+        )}
       </div>
 
       {/* ───────────────────────────────────────────────────────────── */}

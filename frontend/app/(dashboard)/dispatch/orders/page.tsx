@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import {
@@ -32,6 +32,7 @@ import { matchesSmartSearch } from "@/shared/utils/smartSearch";
 import { backendFetch } from "@/lib/backendFetch";
 import { useAuth } from "@/shared/context/AuthContext";
 import { normalizeDispatchCategory } from "@/shared/utils/dispatchCategory";
+import PaginationControl from "@/shared/components/PaginationControl";
 import styles from "./dispatch-orders.module.css";
 
 interface Customer {
@@ -925,6 +926,12 @@ export default function DispatchOrdersPage() {
   const [search, setSearch] = useState("");
   const [selectedPodImage, setSelectedPodImage] = useState<string | null>(null);
   const [copiedOrder, setCopiedOrder] = useState<string | null>(null);
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, search, isDispatch2, pageSize]);
 
   // Backend queue endpoint already resolves dispatchCategory, customerName, salesExecutive & deliveryAddress
   const productsMap = useMemo(() => new Map<string, any>(), []);
@@ -1999,6 +2006,31 @@ export default function DispatchOrdersPage() {
     return filteredPendingItems.filter((i) => i.itemType === "TRADING_SALES_ORDER").length;
   }, [filteredPendingItems]);
 
+  // Pagination slices across Pending, Remaining, and History tabs
+  const totalPendingPages = pageSize >= 99999 ? 1 : Math.ceil(groupedPendingOrders.length / pageSize) || 1;
+  const safePendingPage = Math.min(Math.max(1, currentPage), totalPendingPages);
+  const paginatedPendingOrders = useMemo(() => {
+    if (pageSize >= 99999) return groupedPendingOrders;
+    const start = (safePendingPage - 1) * pageSize;
+    return groupedPendingOrders.slice(start, start + pageSize);
+  }, [groupedPendingOrders, safePendingPage, pageSize]);
+
+  const totalRemainingPages = pageSize >= 99999 ? 1 : Math.ceil(groupedRemainingOrders.length / pageSize) || 1;
+  const safeRemainingPage = Math.min(Math.max(1, currentPage), totalRemainingPages);
+  const paginatedRemainingOrders = useMemo(() => {
+    if (pageSize >= 99999) return groupedRemainingOrders;
+    const start = (safeRemainingPage - 1) * pageSize;
+    return groupedRemainingOrders.slice(start, start + pageSize);
+  }, [groupedRemainingOrders, safeRemainingPage, pageSize]);
+
+  const totalHistoryPages = pageSize >= 99999 ? 1 : Math.ceil(filteredHistoryItems.length / pageSize) || 1;
+  const safeHistoryPage = Math.min(Math.max(1, currentPage), totalHistoryPages);
+  const paginatedHistoryItems = useMemo(() => {
+    if (pageSize >= 99999) return filteredHistoryItems;
+    const start = (safeHistoryPage - 1) * pageSize;
+    return filteredHistoryItems.slice(start, start + pageSize);
+  }, [filteredHistoryItems, safeHistoryPage, pageSize]);
+
   const handleCreateOrderDispatch = (group: PendingOrderGroup) => {
     const params = new URLSearchParams();
     if (group.salesOrderId && !group.salesOrderId.includes("/")) {
@@ -2354,7 +2386,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Grouped Sales Order Cards */}
-              {!isLoading && !error && groupedPendingOrders.map((group) => {
+              {!isLoading && !error && paginatedPendingOrders.map((group) => {
                 const cleanOrderNo = formatCleanNo(group.orderNumber);
                 const isCopied = copiedOrder === group.orderNumber;
 
@@ -2600,6 +2632,27 @@ export default function DispatchOrdersPage() {
                   </div>
                 );
               })}
+
+              {!isLoading && !error && groupedPendingOrders.length > 0 && (
+                <div style={{ marginTop: 12, borderRadius: 12, overflow: "hidden", border: "1px solid #e2e8f0" }}>
+                  <PaginationControl
+                    currentPage={safePendingPage}
+                    totalPages={totalPendingPages}
+                    totalItems={groupedPendingOrders.length}
+                    pageSize={pageSize}
+                    pageSizeOptions={[10, 25, 50, 100, "all"]}
+                    themeColor={isDispatch2 ? "#059669" : "#2563eb"}
+                    onPageChange={(page) => {
+                      setCurrentPage(page);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    onPageSizeChange={(newSize) => {
+                      setPageSize(newSize);
+                      setCurrentPage(1);
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -2664,7 +2717,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Grouped Remaining Order Cards */}
-              {!isLoading && !error && groupedRemainingOrders.map((group) => {
+              {!isLoading && !error && paginatedRemainingOrders.map((group) => {
                 const cleanOrderNo = formatCleanNo(group.orderNumber);
                 const isCopied = copiedOrder === group.orderNumber;
                 const totalOrd = group.totalOrderedQty || group.totalQty;
@@ -2997,6 +3050,27 @@ export default function DispatchOrdersPage() {
                   </div>
                 );
               })}
+
+              {!isLoading && !error && groupedRemainingOrders.length > 0 && (
+                <div style={{ marginTop: 12, borderRadius: 12, overflow: "hidden", border: "1px solid #e2e8f0" }}>
+                  <PaginationControl
+                    currentPage={safeRemainingPage}
+                    totalPages={totalRemainingPages}
+                    totalItems={groupedRemainingOrders.length}
+                    pageSize={pageSize}
+                    pageSizeOptions={[10, 25, 50, 100, "all"]}
+                    themeColor={isDispatch2 ? "#059669" : "#d97706"}
+                    onPageChange={(page) => {
+                      setCurrentPage(page);
+                      window.scrollTo({ top: 0, behavior: "smooth" });
+                    }}
+                    onPageSizeChange={(newSize) => {
+                      setPageSize(newSize);
+                      setCurrentPage(1);
+                    }}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -3046,7 +3120,7 @@ export default function DispatchOrdersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredHistoryItems.map((dispatchItem) => {
+                    {paginatedHistoryItems.map((dispatchItem) => {
                       const cleanDispNo = formatCleanNo(dispatchItem.dispatchNo);
                       const cleanSoNo = formatCleanNo(dispatchItem.salesOrder?.orderNumber);
 
@@ -3253,6 +3327,25 @@ export default function DispatchOrdersPage() {
                     })}
                   </tbody>
                 </table>
+              )}
+
+              {!isHistoryLoading && filteredHistoryItems.length > 0 && (
+                <PaginationControl
+                  currentPage={safeHistoryPage}
+                  totalPages={totalHistoryPages}
+                  totalItems={filteredHistoryItems.length}
+                  pageSize={pageSize}
+                  pageSizeOptions={[10, 25, 50, 100, "all"]}
+                  themeColor={isDispatch2 ? "#059669" : "#2563eb"}
+                  onPageChange={(page) => {
+                    setCurrentPage(page);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  onPageSizeChange={(newSize) => {
+                    setPageSize(newSize);
+                    setCurrentPage(1);
+                  }}
+                />
               )}
             </div>
           )}

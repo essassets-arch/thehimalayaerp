@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import {
@@ -24,6 +24,7 @@ import { toast } from "sonner";
 import { backendFetch } from "@/lib/backendFetch";
 import { useAuthStore } from "@/store/authStore";
 import { isTradingProduct } from "@/shared/utils/dispatchCategory";
+import PaginationControl from "@/shared/components/PaginationControl";
 import {
   DispatchPageShell,
   DispatchNavigationTabs,
@@ -629,6 +630,29 @@ export default function InTransitPage() {
     });
   }, [historyDispatches, search, isDispatch2, getResolvedMetadata]);
 
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, search, isDispatch2, pageSize]);
+
+  const totalTransitPages = pageSize >= 99999 ? 1 : Math.ceil(filteredDispatches.length / pageSize) || 1;
+  const safeTransitPage = Math.min(Math.max(1, currentPage), totalTransitPages);
+  const paginatedDispatches = React.useMemo(() => {
+    if (pageSize >= 99999) return filteredDispatches;
+    const start = (safeTransitPage - 1) * pageSize;
+    return filteredDispatches.slice(start, start + pageSize);
+  }, [filteredDispatches, safeTransitPage, pageSize]);
+
+  const totalHistoryPages = pageSize >= 99999 ? 1 : Math.ceil(filteredHistoryDispatches.length / pageSize) || 1;
+  const safeHistoryPage = Math.min(Math.max(1, currentPage), totalHistoryPages);
+  const paginatedHistoryDispatches = React.useMemo(() => {
+    if (pageSize >= 99999) return filteredHistoryDispatches;
+    const start = (safeHistoryPage - 1) * pageSize;
+    return filteredHistoryDispatches.slice(start, start + pageSize);
+  }, [filteredHistoryDispatches, safeHistoryPage, pageSize]);
+
   const handleStartDelivery = async (dispatchId: string) => {
     setLoadingId(dispatchId);
     try {
@@ -927,7 +951,7 @@ export default function InTransitPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredDispatches.map((dispatchItem) => {
+                      {paginatedDispatches.map((dispatchItem) => {
                         const expectedDate = getExpectedDelivery(dispatchItem);
                         const isOverdue = expectedDate && new Date(expectedDate) < new Date();
                         const cleanDispNo = formatCleanNo(dispatchItem.dispatchNo);
@@ -1185,6 +1209,22 @@ export default function InTransitPage() {
                     </tbody>
                   </table>
                 </div>
+                <PaginationControl
+                  currentPage={safeTransitPage}
+                  totalPages={totalTransitPages}
+                  totalItems={filteredDispatches.length}
+                  pageSize={pageSize}
+                  pageSizeOptions={[10, 25, 50, 100, "all"]}
+                  themeColor={isDispatch2 ? "#059669" : "#2563eb"}
+                  onPageChange={(page) => {
+                    setCurrentPage(page);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  onPageSizeChange={(newSize) => {
+                    setPageSize(newSize);
+                    setCurrentPage(1);
+                  }}
+                />
               </section>
             )}
           </>
@@ -1225,7 +1265,7 @@ export default function InTransitPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {filteredHistoryDispatches.map((dispatchItem) => {
+                      {paginatedHistoryDispatches.map((dispatchItem) => {
                         const cleanDispNo = formatCleanNo(dispatchItem.dispatchNo);
                         const cleanSoNo = formatCleanNo(dispatchItem.salesOrder?.orderNumber);
                         const cleanInvNo = formatCleanNo(dispatchItem.invoiceNumber);
@@ -1492,6 +1532,22 @@ export default function InTransitPage() {
                     </tbody>
                   </table>
                 </div>
+                <PaginationControl
+                  currentPage={safeHistoryPage}
+                  totalPages={totalHistoryPages}
+                  totalItems={filteredHistoryDispatches.length}
+                  pageSize={pageSize}
+                  pageSizeOptions={[10, 25, 50, 100, "all"]}
+                  themeColor={isDispatch2 ? "#059669" : "#2563eb"}
+                  onPageChange={(page) => {
+                    setCurrentPage(page);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                  onPageSizeChange={(newSize) => {
+                    setPageSize(newSize);
+                    setCurrentPage(1);
+                  }}
+                />
               </section>
             )}
           </>

@@ -27,6 +27,7 @@ import { toast } from 'sonner';
 import { backendFetch } from '@/lib/backendFetch';
 import { isTradingProduct, getDispatchCategory } from '@/shared/utils/dispatchCategory';
 import { matchesSmartSearch } from '@/shared/utils/smartSearch';
+import PaginationControl from '@/shared/components/PaginationControl';
 import {
   DispatchPageShell,
   DispatchPageHeader,
@@ -495,6 +496,21 @@ function SampleDispatchListContent() {
     });
   }, [requests, filter, search]);
 
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [filter, search, isDispatch2, pageSize]);
+
+  const totalPages = pageSize >= 99999 ? 1 : Math.ceil(filteredRequests.length / pageSize) || 1;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const paginatedRequests = useMemo(() => {
+    if (pageSize >= 99999) return filteredRequests;
+    const start = (safePage - 1) * pageSize;
+    return filteredRequests.slice(start, start + pageSize);
+  }, [filteredRequests, safePage, pageSize]);
+
   return (
     <DispatchPageShell>
       {/* ── Page Header ── */}
@@ -801,7 +817,7 @@ function SampleDispatchListContent() {
                   </td>
                 </tr>
               ) : filteredRequests.length > 0 ? (
-                filteredRequests.map((req) => {
+                paginatedRequests.map((req) => {
                   const isBusy = actionInProgress === req.id;
                   const hasProof = Boolean(req.proofOfDelivery || req.hasProofOfDelivery);
                   return (
@@ -1049,7 +1065,7 @@ function SampleDispatchListContent() {
             <RefreshCw size={20} className="animate-spin inline mr-2" /> Loading samples...
           </div>
         ) : filteredRequests.length > 0 ? (
-          filteredRequests.map((req) => {
+          paginatedRequests.map((req) => {
             const isBusy = actionInProgress === req.id;
             const hasProof = Boolean(req.proofOfDelivery || req.hasProofOfDelivery);
             return (
@@ -1269,6 +1285,27 @@ function SampleDispatchListContent() {
           </div>
         )}
       </div>
+
+      {!loading && filteredRequests.length > 0 && (
+        <div style={{ marginTop: 12, borderRadius: 12, overflow: 'hidden', border: '1px solid #e2e8f0' }}>
+          <PaginationControl
+            currentPage={safePage}
+            totalPages={totalPages}
+            totalItems={filteredRequests.length}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 25, 50, 100, 'all']}
+            themeColor={isDispatch2 ? '#059669' : '#2563eb'}
+            onPageChange={(page) => {
+              setCurrentPage(page);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setCurrentPage(1);
+            }}
+          />
+        </div>
+      )}
 
       {/* ── View Proof Modal ── */}
       {viewPodUrl && (

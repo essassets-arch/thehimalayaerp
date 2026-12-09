@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { filterAndRankBySearch } from '../utils/smartSearch';
+import PaginationControl from './PaginationControl';
 
 const formatCellValue = (val) => {
   if (val === null || val === undefined) return '';
@@ -20,7 +21,10 @@ export default function DataTable({
   onRowClick,
   emptyMessage = 'No matching records found.',
   className = '',
-  scrollMode = false
+  scrollMode = false,
+  paginate = false,
+  defaultPageSize = 10,
+  themeColor = '#2563eb'
 }) {
   // Smart multi-token, dimension-aware & typo-tolerant filtering across specified fields
   const fieldList = searchField
@@ -47,6 +51,21 @@ export default function DataTable({
     fieldList.length > 0 ? searchQuery : '',
   );
 
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(defaultPageSize);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, data?.length, pageSize]);
+
+  const totalPages = paginate && pageSize < 99999 ? (Math.ceil(filteredData.length / pageSize) || 1) : 1;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const visibleData = useMemo(() => {
+    if (!paginate || pageSize >= 99999) return filteredData;
+    const start = (safePage - 1) * pageSize;
+    return filteredData.slice(start, start + pageSize);
+  }, [filteredData, paginate, safePage, pageSize]);
+
   return (
     <div className={`crm-table-container erp-table-responsive ${scrollMode ? 'scroll-mode' : ''}`}>
       <table className={`crm-table ${scrollMode ? 'erp-table-scroll' : 'responsive-table'} ${className}`}>
@@ -68,7 +87,7 @@ export default function DataTable({
               </td>
             </tr>
           ) : (
-            filteredData.map((row, rowIdx) => (
+            visibleData.map((row, rowIdx) => (
               <tr 
                 key={rowIdx}
                 onClick={() => onRowClick && onRowClick(row)}
@@ -132,6 +151,24 @@ export default function DataTable({
           )}
         </tbody>
       </table>
+      {paginate && filteredData.length > 0 && (
+        <PaginationControl
+          currentPage={safePage}
+          totalPages={totalPages}
+          totalItems={filteredData.length}
+          pageSize={pageSize}
+          pageSizeOptions={[10, 25, 50, 100, 'all']}
+          themeColor={themeColor}
+          onPageChange={(page) => {
+            setCurrentPage(page);
+            if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onPageSizeChange={(newSize) => {
+            setPageSize(newSize);
+            setCurrentPage(1);
+          }}
+        />
+      )}
     </div>
   );
 }

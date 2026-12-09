@@ -15,6 +15,7 @@ import { apiClient } from '../../../lib/apiClient';
 import { useERPStore } from '../../../store/erpStore';
 import { selectDispatchOrders } from '../../../store/domains/sales/salesSelectors';
 import DataTable from '../../../shared/components/DataTable';
+import PaginationControl from '../../../shared/components/PaginationControl';
 import StatusBadge from '../../../shared/components/StatusBadge';
 import { PlusCircle, Box, Truck, ClipboardList, FlaskConical, ArrowRight, X, FileCheck, FileText, Clock, Eye, CheckCircle2, ShieldCheck, Download, Calendar, Target, TrendingUp } from 'lucide-react';
 import DispatchBillModal from '../../../shared/components/DispatchBillModal';
@@ -68,6 +69,12 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
   const [dashboardSummary, setDashboardSummary] = useState(null);
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [fgStockTab, setFgStockTab] = useState('all');
+  const [replacementPage, setReplacementPage] = useState(1);
+  const [replacementPageSize, setReplacementPageSize] = useState(10);
+
+  useEffect(() => {
+    setReplacementPage(1);
+  }, [dispatchStatusParam, isDispatch2Portal, replacementPageSize]);
 
   const storeFinishedGoods = useMemo(() => {
     return state.production?.finishedGoods || [];
@@ -2364,6 +2371,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
             </div>
           </div>
           <DataTable
+            paginate
+            themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
             columns={[
               { header: 'Queue ID', accessor: 'id', render: (row) => <strong style={{ color: 'var(--color-primary)', fontFamily: 'monospace', fontSize: '12px' }}>{row.id}</strong> },
               { header: 'Order ID', accessor: 'orderId', render: (row) => <strong>{row.orderId}</strong> },
@@ -2426,6 +2435,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
               </div>
             </div>
             <DataTable
+              paginate
+              themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
               columns={[
                 {
                   header: (
@@ -2786,6 +2797,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
           {['All', 'Sales Order', 'Sample Dispatch', 'Sample Return', 'Replacement'].map(filter => <button key={filter} type="button" onClick={() => setHistoryFilter(filter)} style={{ border: '1px solid var(--color-border)', borderRadius: '999px', padding: '7px 13px', cursor: 'pointer', fontWeight: 800, background: historyFilter === filter ? '#1f2937' : '#fff', color: historyFilter === filter ? '#fff' : '#374151' }}>{filter} ({filter === 'All' ? allHistory.length : allHistory.filter(row => row.type === filter).length})</button>)}
         </div>
         <DataTable
+          paginate
+          themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
           columns={[
             { header: 'Reference', accessor: 'id', render: row => <strong>{row.id}</strong> },
             { header: 'Type', accessor: 'type', render: row => <span style={{ ...badgeStyles[row.type], borderRadius: '999px', padding: '5px 9px', fontSize: '11px', fontWeight: 900, whiteSpace: 'nowrap' }}>{row.type}</span> },
@@ -2844,6 +2857,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
       <div className="app-card">
         <h3 className="card-heading">Logistics Tariffs Ledgers</h3>
         <DataTable
+          paginate
+          themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
           columns={[
             {
               header: 'Order Ref', accessor: 'orderNo', render: (row) => (
@@ -3241,6 +3256,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
         ) : (
           <div>
             <DataTable
+              paginate
+              themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
               columns={[
                 { header: 'Sample ID', accessor: 'id', render: row => <strong>SMP-{String(row.id).padStart(3, '0')}</strong> },
                 { header: 'Lead Ref', accessor: 'leadId', render: row => <span style={{ color: '#2563eb', fontWeight: '700' }}>LD-{String(row.leadId || row.id).padStart(3, '0')}</span> },
@@ -3367,6 +3384,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
           <h2 className="card-heading">Active In-Transit Shipments</h2>
         </div>
         <DataTable
+          paginate
+          themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
           columns={[
             { header: 'Consignment Ref', accessor: 'id', render: (row) => <strong style={{ color: 'var(--color-primary)', whiteSpace: 'nowrap' }}>{row.id}</strong> },
             {
@@ -3493,6 +3512,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
           <h2 className="card-heading">Outbound Vehicle Departure Control</h2>
         </div>
         <DataTable
+          paginate
+          themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
           columns={[
             { header: 'Consignment Ref', accessor: 'id', render: (row) => <strong style={{ color: '#000000' }}>{row.id}</strong> },
             {
@@ -3585,6 +3606,8 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
         </div>
 
         <DataTable
+          paginate
+          themeColor={isDispatch2Portal ? '#059669' : '#2563eb'}
           columns={[
             {
               header: (
@@ -4254,6 +4277,12 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
       filteredReplacementDispatches = pendingList;
     }
 
+    const totalReplacementPages = replacementPageSize >= 99999 ? 1 : Math.ceil(filteredReplacementDispatches.length / replacementPageSize) || 1;
+    const safeReplacementPage = Math.min(Math.max(1, replacementPage), totalReplacementPages);
+    const paginatedReplacementDispatches = replacementPageSize >= 99999
+      ? filteredReplacementDispatches
+      : filteredReplacementDispatches.slice((safeReplacementPage - 1) * replacementPageSize, safeReplacementPage * replacementPageSize);
+
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
         {/* Header Title */}
@@ -4369,7 +4398,7 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
                         <span style={{ fontSize: '12px', color: '#64748B' }}>No replacement items currently in this tab.</span>
                       </td>
                     </tr>
-                  ) : filteredReplacementDispatches.map(row => (
+                  ) : paginatedReplacementDispatches.map(row => (
                     <tr key={row.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
                       <td style={{ padding: '12px 14px' }}>
                         <div style={{ fontWeight: 800, fontFamily: 'monospace', color: '#1E3A8A', fontSize: '13.5px' }}>
@@ -4531,6 +4560,24 @@ export default function DispatchPortal({ view: propView, overrideBasePath, mode 
                   ))}
                 </tbody>
               </table>
+              {filteredReplacementDispatches.length > 0 && (
+                <PaginationControl
+                  currentPage={safeReplacementPage}
+                  totalPages={totalReplacementPages}
+                  totalItems={filteredReplacementDispatches.length}
+                  pageSize={replacementPageSize}
+                  pageSizeOptions={[10, 25, 50, 100, 'all']}
+                  themeColor={isDispatch2Portal ? '#059669' : '#2563EB'}
+                  onPageChange={(page) => {
+                    setReplacementPage(page);
+                    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onPageSizeChange={(newSize) => {
+                    setReplacementPageSize(newSize);
+                    setReplacementPage(1);
+                  }}
+                />
+              )}
             </div>
           )}
         </div>

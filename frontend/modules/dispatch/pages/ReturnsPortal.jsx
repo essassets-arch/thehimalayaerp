@@ -7,6 +7,7 @@ import { backendFetch } from '../../../lib/backendFetch';
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { returnTabs } from '../../../store/domains/dispatch/dispatchSelectors';
 import { isTradingProduct } from '../../../shared/utils/dispatchCategory';
+import PaginationControl from '../../../shared/components/PaginationControl';
 
 const statusColors = {
   RETURN_REQUESTED: ['#FEF3C7', '#D97706'],
@@ -97,6 +98,21 @@ export default function ReturnsPortal({ overrideBasePath, mode = 'DISPATCH_1' } 
     return !query || [request.id, request.returnNumber, request.orderId, request.orderNumber, request.customerName]
       .some((value) => String(value || '').toLowerCase().includes(query));
   });
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, search, isDispatch2Portal, pageSize]);
+
+  const totalPages = pageSize >= 99999 ? 1 : Math.ceil(filtered.length / pageSize) || 1;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const paginatedFiltered = useMemo(() => {
+    if (pageSize >= 99999) return filtered;
+    const start = (safePage - 1) * pageSize;
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
 
   const beginTransit = async (request) => {
     const result = await Swal.fire({
@@ -261,7 +277,7 @@ export default function ReturnsPortal({ overrideBasePath, mode = 'DISPATCH_1' } 
                     <span style={{ fontSize: '12px', color: '#94A3B8' }}>No reverse shipments match the selected tab filter.</span>
                   </td>
                 </tr>
-              ) : filtered.map((request) => {
+              ) : paginatedFiltered.map((request) => {
                 const colors = statusColors[request.status] || ['#F1F5F9', '#475569'];
                 return (
                   <tr key={request.id} style={{ borderBottom: '1px solid #F1F5F9' }}>
@@ -344,6 +360,24 @@ export default function ReturnsPortal({ overrideBasePath, mode = 'DISPATCH_1' } 
             </tbody>
           </table>
         </div>
+        {!loading && filtered.length > 0 && (
+          <PaginationControl
+            currentPage={safePage}
+            totalPages={totalPages}
+            totalItems={filtered.length}
+            pageSize={pageSize}
+            pageSizeOptions={[10, 25, 50, 100, 'all']}
+            themeColor={isDispatch2Portal ? '#059669' : '#2563EB'}
+            onPageChange={(page) => {
+              setCurrentPage(page);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onPageSizeChange={(newSize) => {
+              setPageSize(newSize);
+              setCurrentPage(1);
+            }}
+          />
+        )}
       </div>
 
       {/* Modern React Modal: Confirm Factory Receipt */}

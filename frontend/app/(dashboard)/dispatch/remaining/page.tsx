@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter, usePathname } from "next/navigation";
 import {
@@ -21,6 +21,7 @@ import {
 
 import { backendFetch } from "@/lib/backendFetch";
 import { matchesSmartSearch } from "@/shared/utils/smartSearch";
+import PaginationControl from "@/shared/components/PaginationControl";
 import {
   DispatchPageShell,
   DispatchPageHeader,
@@ -312,6 +313,21 @@ export default function RemainingDispatchPage() {
     return Math.round((totalDispatchedUnits / totalOrderedUnits) * 100);
   }, [totalOrderedUnits, totalDispatchedUnits]);
 
+  const [currentPage, setCurrentPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(10);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [search, isDispatch2, pageSize]);
+
+  const totalPages = pageSize >= 99999 ? 1 : Math.ceil(filteredRemainingItems.length / pageSize) || 1;
+  const safePage = Math.min(Math.max(1, currentPage), totalPages);
+  const paginatedRemainingItems = useMemo(() => {
+    if (pageSize >= 99999) return filteredRemainingItems;
+    const start = (safePage - 1) * pageSize;
+    return filteredRemainingItems.slice(start, start + pageSize);
+  }, [filteredRemainingItems, safePage, pageSize]);
+
   // Action: Create Dispatch for remaining quantities
   const handleCreateDispatch = (item: RemainingDispatchItem) => {
     const params = new URLSearchParams();
@@ -494,7 +510,7 @@ export default function RemainingDispatchPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
-                  {filteredRemainingItems.map((item) => {
+                  {paginatedRemainingItems.map((item) => {
                     const pct = Math.round((item.dispatchedQuantity / item.orderedQuantity) * 100);
 
                     return (
@@ -697,7 +713,7 @@ export default function RemainingDispatchPage() {
 
           {/* Mobile Card Grid (< 768px) */}
           <div className="md:hidden grid grid-cols-1 sm:grid-cols-2 gap-4 dispatch-mobile-card-grid">
-            {filteredRemainingItems.map((item) => {
+            {paginatedRemainingItems.map((item) => {
               const pct = Math.round((item.dispatchedQuantity / item.orderedQuantity) * 100);
 
               return (
@@ -780,6 +796,25 @@ export default function RemainingDispatchPage() {
                 </div>
               );
             })}
+          </div>
+
+          <div style={{ marginTop: 12, borderRadius: 12, overflow: "hidden", border: "1px solid #e2e8f0" }}>
+            <PaginationControl
+              currentPage={safePage}
+              totalPages={totalPages}
+              totalItems={filteredRemainingItems.length}
+              pageSize={pageSize}
+              pageSizeOptions={[10, 25, 50, 100, "all"]}
+              themeColor={isDispatch2 ? "#059669" : "#d97706"}
+              onPageChange={(page) => {
+                setCurrentPage(page);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+              onPageSizeChange={(newSize) => {
+                setPageSize(newSize);
+                setCurrentPage(1);
+              }}
+            />
           </div>
         </>
       )}
