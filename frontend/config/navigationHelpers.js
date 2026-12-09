@@ -27,7 +27,8 @@ export function getNavigationForPath(pathname, role) {
   }
 
   // Keep Super Admin anchored inside Super Admin navigation instead of hijacking them into HR/Finance panels
-  const isSuperOrAdmin = roleName === 'Super Admin' || roleName === 'SUPER_ADMIN' || roleName === 'super-admin';
+  const normalizedRoleName = String(roleName || '').trim().toUpperCase().replace(/[\s-]+/g, '_');
+  const isSuperOrAdmin = normalizedRoleName === 'SUPER_ADMIN' || normalizedRoleName === 'SUPERADMIN';
 
   const moduleKey = getModuleKeyFromPath(pathname);
   
@@ -152,11 +153,15 @@ export function getNavigationForPath(pathname, role) {
       }
     }
   } else {
-    nav = navigationConfig['Super Admin'] || [];
+    // Never default to Super Admin navigation when role is missing or unauthenticated
+    nav = [];
   }
 
   // Clone array to prevent direct mutation of original config items
   const resultNav = [...nav];
+  if (resultNav.length === 0) {
+    return resultNav;
+  }
 
   // Resolve prefix dynamically from pathname
   const activeModuleKey = moduleKey || 'Sales';

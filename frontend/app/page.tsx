@@ -5,9 +5,26 @@ import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
 import { loadPersistentSession, probeServerSessionWithRetry } from '@/lib/persistentSession';
 
-function getDefaultPath(role: any): string {
+function isJwtExpired(token: string | null | undefined): boolean {
+  if (!token || typeof token !== 'string') return true;
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload?.exp === 'number') {
+      return payload.exp * 1000 <= Date.now() + 5000;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function getDefaultPath(role: any): string | null {
   const roleStr = typeof role === 'object' ? String(role?.code || role?.role || role?.name || '') : String(role || '');
   const normalizedKey = roleStr.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (!normalizedKey) return null;
   const map: Record<string, string> = {
     'SALES': '/sales/dashboard',
     'SALES_ADMIN': '/sales/dashboard',
@@ -18,6 +35,8 @@ function getDefaultPath(role: any): string {
     'SUPERSALES_1': '/supersales/dashboard',
     'SUPERSALES_2': '/supersales/dashboard',
     'SUPER_SALES': '/supersales/dashboard',
+    'SUPER_SALES_1': '/supersales/dashboard',
+    'SUPER_SALES_2': '/supersales/dashboard',
     'PLANT_HEAD': '/plant-head/dashboard',
     'PRODUCTION': '/production/dashboard',
     'PRODUCTION_PLANNER': '/production/dashboard',
@@ -45,9 +64,10 @@ function getDefaultPath(role: any): string {
     'DATA_ANALYST': '/back-office',
     'ADMIN': '/admin/dashboard',
     'SUPER_ADMIN': '/super-admin/dashboard',
+    'SUPERADMIN': '/super-admin/dashboard',
     'EMPLOYEE': '/employee/payslips',
   };
-  return map[normalizedKey] || '/sales/dashboard';
+  return map[normalizedKey] || null;
 }
 
 export default function Home() {
@@ -63,17 +83,20 @@ export default function Home() {
       const effectiveUser = user || persisted?.user || null;
       const effectiveRefresh = persisted?.refreshToken || null;
 
+      const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '';
+      const fastTargetPath = getDefaultPath(targetRole);
+
       if (
         effectiveToken &&
         !effectiveToken.startsWith('demo-token-') &&
-        (isAuthenticated || effectiveUser)
+        !isJwtExpired(effectiveToken) &&
+        effectiveUser &&
+        fastTargetPath
       ) {
         if (!accessToken || !user) {
-          const targetRole = String(effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '');
-          login(targetRole, effectiveUser || { role: targetRole }, effectiveToken, effectiveRefresh);
+          login(String(targetRole), effectiveUser, effectiveToken, effectiveRefresh);
         }
-        const targetRole = effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '';
-        if (!cancelled) router.replace(getDefaultPath(targetRole));
+        if (!cancelled) router.replace(fastTargetPath);
         return;
       }
 
@@ -86,13 +109,16 @@ export default function Home() {
       if (cancelled) return;
 
       if (probe.status === 'authenticated' && probe.accessToken) {
-        const restoredUser = probe.user || effectiveUser || {};
-        const rawRole = typeof restoredUser.role === 'object'
+        const restoredUser = probe.user || effectiveUser;
+        const rawRole = typeof restoredUser?.role === 'object'
           ? (restoredUser.role?.code || restoredUser.role?.name || '')
-          : String(restoredUser.roleCode || restoredUser.role || role || persisted?.role || '');
-        login(rawRole, { ...restoredUser, roleCode: rawRole }, probe.accessToken, probe.refreshToken);
-        router.replace(getDefaultPath(rawRole));
-        return;
+          : String(restoredUser?.roleCode || restoredUser?.role || role || persisted?.role || '');
+        const restoredPath = getDefaultPath(rawRole);
+        if (restoredUser && restoredPath) {
+          login(rawRole, { ...restoredUser, roleCode: rawRole }, probe.accessToken, probe.refreshToken || effectiveRefresh);
+          router.replace(restoredPath);
+          return;
+        }
       }
 
       router.replace('/login');

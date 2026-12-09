@@ -89,31 +89,34 @@ export default function AuthGuard({ children }: AuthGuardProps) {
       const effectiveUser = user || persisted?.user || null;
       const savedRefresh = persisted?.refreshToken || null;
 
-      if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken)) {
-        if (!accessToken || (!user && effectiveUser)) {
-          const resolvedRole = getUserRoleName(effectiveUser?.role || persisted?.role || role);
+      const resolvedCachedRole = getUserRoleName(effectiveUser?.role || persisted?.role || role);
+
+      if (
+        effectiveToken &&
+        !effectiveToken.startsWith('demo-token-') &&
+        !isJwtExpired(effectiveToken) &&
+        effectiveUser &&
+        resolvedCachedRole
+      ) {
+        if (!accessToken || !user || !role) {
           const rawCode = typeof effectiveUser?.role === 'string'
             ? (effectiveUser?.roleCode || effectiveUser.role)
-            : (effectiveUser?.role?.code || resolvedRole);
-          if (effectiveUser && !user) {
-            useAuthStore.getState().login(resolvedRole, { ...effectiveUser, role: resolvedRole, roleCode: rawCode }, effectiveToken, savedRefresh);
-          } else if (!accessToken) {
-            setAccessToken(effectiveToken);
-          }
+            : (effectiveUser?.role?.code || resolvedCachedRole);
+          useAuthStore.getState().login(resolvedCachedRole, { ...effectiveUser, role: resolvedCachedRole, roleCode: rawCode }, effectiveToken, savedRefresh);
         } else {
           // Ensure already-hydrated sessions are mirrored to IndexedDB + Cache Storage on Android APK
           void savePersistentSession({
             accessToken: effectiveToken,
             refreshToken: savedRefresh,
             user: effectiveUser,
-            role: role || persisted?.role,
+            role: role || persisted?.role || resolvedCachedRole,
           });
         }
         if (!cancelled) setStatus('allowed');
         return;
       }
 
-      // Case 2: Token missing or expired — silently restore from server with retry on Android Doze wake-up
+      // Case 2: Token missing, expired, or user/role missing — silently restore from server with retry on Android Doze wake-up
       const probe = await probeServerSessionWithRetry({
         accessToken: effectiveToken,
         refreshToken: savedRefresh,
@@ -124,22 +127,31 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
       if (probe.status === 'authenticated' && probe.accessToken) {
         const restoredUser = probe.user || effectiveUser;
-        if (restoredUser && !user) {
-          const refreshedRole = getUserRoleName(restoredUser.role || persisted?.role);
+        const refreshedRole = getUserRoleName(restoredUser?.role || persisted?.role || role);
+        if (restoredUser && refreshedRole) {
           const rawCode = typeof restoredUser.role === 'string'
             ? (restoredUser.roleCode || restoredUser.role)
             : (restoredUser.role?.code || refreshedRole);
-          useAuthStore.getState().login(refreshedRole, { ...restoredUser, role: refreshedRole, roleCode: rawCode }, probe.accessToken, probe.refreshToken || savedRefresh);
-        } else {
-          setAccessToken(probe.accessToken);
+          if (!user || !role) {
+            useAuthStore.getState().login(refreshedRole, { ...restoredUser, role: refreshedRole, roleCode: rawCode }, probe.accessToken, probe.refreshToken || savedRefresh);
+          } else {
+            setAccessToken(probe.accessToken);
+          }
+          if (!cancelled) setStatus('allowed');
+          return;
         }
+      }
+
+      // NEVER wipe a saved 30-day login on a transient network wake-up / Doze / 5xx error!
+      // Only allow offline render when we have a valid cached user + role so the sidebar/RBAC never falls back wrongly.
+      if (probe.status === 'network_error' && effectiveUser && resolvedCachedRole && (effectiveToken || savedRefresh)) {
         if (!cancelled) setStatus('allowed');
         return;
       }
 
-      // NEVER wipe a saved 30-day login on a transient network wake-up / Doze / 5xx error!
-      if (probe.status === 'network_error' && (effectiveUser || effectiveToken || savedRefresh)) {
-        if (!cancelled) setStatus('allowed');
+      if (probe.status === 'network_error') {
+        if (!cancelled) setStatus('denied');
+        router.replace('/login');
         return;
       }
 
@@ -329,15 +341,24 @@ function getUserRoleName(rawRole: any): string {
         return false;
       });
 
+      if (!activeRoleName && !rawRoleString) {
+        router.replace('/login');
+        return;
+      }
+
       if (!isAllowed) {
-        // Block render & redirect to role default path
-        const defaultPath = getDefaultPath(activeRoleName);
+        // Block render & redirect to role default path (never silently fall back to /sales/dashboard)
+        const defaultPath = getDefaultPath(rawRoleString || activeRoleName);
         if (typeof window !== 'undefined') {
           import('sonner').then(({ toast }) => {
             toast.error('Access Denied: You do not have permission to view this module.');
           });
         }
-        router.replace(defaultPath);
+        if (defaultPath && defaultPath !== pathname) {
+          router.replace(defaultPath);
+        } else if (!defaultPath) {
+          router.replace('/login');
+        }
       }
     }
   }, [status, pathname, role, user, router]);
@@ -379,9 +400,10 @@ function getUserRoleName(rawRole: any): string {
   return <>{children}</>;
 }
 
-function getDefaultPath(role: any): string {
+function getDefaultPath(role: any): string | null {
   const roleStr = typeof role === 'object' ? String(role?.code || role?.role || role?.name || '') : String(role || '');
   const normalizedKey = roleStr.trim().toUpperCase().replace(/[\s-]+/g, '_');
+  if (!normalizedKey) return null;
 
   const map: Record<string, string> = {
     'SALES': '/sales/dashboard',
@@ -422,7 +444,8 @@ function getDefaultPath(role: any): string {
     'DATA_ANALYST': '/back-office',
     'ADMIN': '/admin/dashboard',
     'SUPER_ADMIN': '/super-admin/dashboard',
+    'SUPERADMIN': '/super-admin/dashboard',
     'EMPLOYEE': '/employee/payslips',
   };
-  return map[normalizedKey] || '/sales/dashboard';
+  return map[normalizedKey] || null;
 }

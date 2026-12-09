@@ -74,11 +74,13 @@ function getInitialAuthState(): { user: AuthUser | null; role: UserRole; isAuthe
     const rawUser = window.localStorage.getItem('erpUser') || window.sessionStorage.getItem('erpUser');
     if (fallbackToken && !fallbackToken.startsWith('demo-token-')) {
       const parsedUser = rawUser ? JSON.parse(rawUser) : null;
-      const cookieRole = readCookieValue('role');
+      const rawCookieRole = readCookieValue('role');
+      const cookieRole = rawCookieRole ? decodeURIComponent(rawCookieRole) : null;
+      const resolvedRole = parsedUser?.role || cookieRole || null;
       return {
         user: parsedUser,
-        role: parsedUser?.role || cookieRole || null,
-        isAuthenticated: true,
+        role: resolvedRole,
+        isAuthenticated: Boolean(parsedUser && resolvedRole),
         accessToken: fallbackToken,
       };
     }

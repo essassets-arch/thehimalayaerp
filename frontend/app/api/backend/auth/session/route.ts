@@ -86,6 +86,14 @@ export async function GET(request: NextRequest) {
         nextResponse.cookies.set('token', data.accessToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
         nextResponse.cookies.set('himalaya_token', data.accessToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
       }
+      if (data.user?.role) {
+        const roleStr = typeof data.user.role === 'object'
+          ? data.user.role?.code || data.user.role?.role || data.user.role?.name || ''
+          : String(data.user.role);
+        if (roleStr) {
+          nextResponse.cookies.set('role', roleStr, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+        }
+      }
     }
 
     return nextResponse;

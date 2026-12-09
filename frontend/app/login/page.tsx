@@ -32,9 +32,10 @@ function isJwtExpired(token: string | null | undefined): boolean {
   }
 }
 
-function getDefaultPath(role: any): string {
+function getDefaultPath(role: any): string | null {
   const roleStr = extractRoleString(role);
   const normalizedKey = roleStr.toUpperCase().replace(/[\s-]+/g, '_');
+  if (!normalizedKey) return null;
 
   const map: Record<string, string> = {
     'SALES': '/sales/dashboard',
@@ -75,10 +76,11 @@ function getDefaultPath(role: any): string {
     'DATA_ANALYST': '/back-office',
     'ADMIN': '/admin/dashboard',
     'SUPER_ADMIN': '/super-admin/dashboard',
+    'SUPERADMIN': '/super-admin/dashboard',
     'EMPLOYEE': '/employee/payslips',
   };
 
-  return map[normalizedKey] || '/sales/dashboard';
+  return map[normalizedKey] || null;
 }
 
 /** Map backend role codes to friendly display strings */
@@ -182,19 +184,20 @@ export default function LoginPage() {
       const effectiveUser = user || persisted?.user || null;
       const savedRefresh = persisted?.refreshToken || null;
 
-      if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken) && (isAuthenticated || effectiveUser)) {
-        const rawRoleCode = extractRoleString(effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '');
-        const friendlyRole = toFriendlyRole(rawRoleCode, effectiveUser?.email);
+      const fastRawRoleCode = extractRoleString(effectiveUser?.roleCode || effectiveUser?.role || role || persisted?.role || '');
+      const fastFriendlyRole = toFriendlyRole(fastRawRoleCode, effectiveUser?.email);
+      const fastTargetPath = getDefaultPath(fastRawRoleCode || fastFriendlyRole);
+
+      if (effectiveToken && !effectiveToken.startsWith('demo-token-') && !isJwtExpired(effectiveToken) && effectiveUser && fastTargetPath) {
         if (!accessToken || !user) {
           login(
-            friendlyRole,
-            { ...(effectiveUser || {}), role: friendlyRole, roleCode: rawRoleCode },
+            fastFriendlyRole,
+            { ...effectiveUser, role: fastFriendlyRole, roleCode: fastRawRoleCode },
             effectiveToken,
             savedRefresh,
           );
         }
-        const targetPath = getDefaultPath(rawRoleCode || friendlyRole);
-        if (!cancelled) router.replace(targetPath);
+        if (!cancelled) router.replace(fastTargetPath);
         return;
       }
 
@@ -212,14 +215,17 @@ export default function LoginPage() {
         if (restoredUser) {
           const rawRoleCode = extractRoleString(restoredUser.roleCode || restoredUser.role || persisted?.role);
           const friendlyRole = toFriendlyRole(rawRoleCode, restoredUser.email);
-          login(
-            friendlyRole,
-            { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode },
-            probe.accessToken,
-            probe.refreshToken || savedRefresh,
-          );
-          router.replace(getDefaultPath(rawRoleCode || friendlyRole));
-          return;
+          const restoredTargetPath = getDefaultPath(rawRoleCode || friendlyRole);
+          if (restoredTargetPath) {
+            login(
+              friendlyRole,
+              { ...restoredUser, role: friendlyRole, roleCode: rawRoleCode },
+              probe.accessToken,
+              probe.refreshToken || savedRefresh,
+            );
+            router.replace(restoredTargetPath);
+            return;
+          }
         }
       }
 
@@ -267,6 +273,11 @@ export default function LoginPage() {
 
       const rawRoleCode = extractRoleString(receivedUser.role);
       const friendlyRole = toFriendlyRole(rawRoleCode, receivedUser.email);
+      const redirectPath = getDefaultPath(rawRoleCode || friendlyRole);
+      if (!redirectPath) {
+        throw new Error('Your account role is not configured for a dashboard. Please contact an administrator.');
+      }
+
       const normalizedUser = { ...receivedUser, role: friendlyRole, roleCode: rawRoleCode };
       login(
         friendlyRole,
@@ -284,7 +295,6 @@ export default function LoginPage() {
         role: friendlyRole,
       });
 
-      const redirectPath = getDefaultPath(rawRoleCode || friendlyRole);
       window.location.href = redirectPath;
     } catch (err: any) {
       setError(err.message || 'Login failed. Please try again.');

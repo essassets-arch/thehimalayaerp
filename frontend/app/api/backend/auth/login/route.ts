@@ -123,7 +123,9 @@ export async function POST(request: NextRequest) {
         nextResponse.cookies.set('himalaya_token', accessToken, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
         if (user?.role) {
           const roleStr = typeof user.role === 'object' ? user.role?.code || user.role?.role || user.role?.name || '' : String(user.role);
-          nextResponse.cookies.set('role', encodeURIComponent(roleStr), { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+          if (roleStr) {
+            nextResponse.cookies.set('role', roleStr, { path: '/', httpOnly: false, secure: isSecure, sameSite: 'lax', maxAge, expires });
+          }
         }
       }
     }
