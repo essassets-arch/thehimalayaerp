@@ -4,6 +4,7 @@ import {
   readCookieValue,
   setPersistentCookie,
   savePersistentSession,
+  loadPersistentSession,
   clearPersistentSession,
 } from '@/lib/persistentSession';
 
@@ -159,7 +160,7 @@ export const useAuthStore = create<AuthState>()(
               useNotificationStore.getState().clearNotifications();
             } catch (err) {}
 
-            clearPersistentSession();
+            void clearPersistentSession();
             sessionStorage.clear();
             localStorage.removeItem('token');
             localStorage.removeItem('himalaya_token');
@@ -208,3 +209,36 @@ export const useAuthStore = create<AuthState>()(
     }
   )
 );
+
+/**
+ * Reliable manual Logout across Web and Android APK WebView:
+ * Revokes the current server RefreshSession (using bearer + refresh header fallback),
+ * awaits IndexedDB & Cache Storage cleanup, clears cookies/storage, and redirects cleanly to /login.
+ */
+export async function performManualLogout(redirectPath = '/login?reason=logged_out'): Promise<void> {
+  if (typeof window === 'undefined') return;
+  try {
+    const persisted = await loadPersistentSession().catch(() => null);
+    const currentAccess = useAuthStore.getState().accessToken || persisted?.accessToken || null;
+    const currentRefresh =
+      persisted?.refreshToken ||
+      window.localStorage.getItem('himalaya_refresh_token') ||
+      readCookieValue('himalaya_refresh_token') ||
+      null;
+    const headers: Record<string, string> = {};
+    if (currentAccess) headers['Authorization'] = `Bearer ${currentAccess}`;
+    if (currentRefresh) headers['x-refresh-token'] = currentRefresh;
+
+    await fetch('/api/backend/auth/logout', {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+    }).catch(() => {});
+  } catch {
+    // Best-effort server revocation; always complete local logout
+  }
+
+  useAuthStore.getState().logout();
+  await clearPersistentSession();
+  window.location.href = redirectPath;
+}

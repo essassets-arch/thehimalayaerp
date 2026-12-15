@@ -24,10 +24,11 @@ describe('SessionSecurityService', () => {
     service = new SessionSecurityService(prisma as any);
   });
 
-  it('rejects a killed session immediately with SESSION_REVOKED', async () => {
+  it('keeps active 30-day user sessions valid without throwing SESSION_REVOKED or emitting force-logout', async () => {
     prisma.user.findUnique = jest.fn().mockResolvedValue({
       id: 'u-1',
       isActive: true,
+      deletedAt: null,
       roleId: 'r-1',
       companyId: 'c-1',
     });
@@ -39,41 +40,40 @@ describe('SessionSecurityService', () => {
       user: { id: 'u-1', email: 'sales1@himalayaerp.com', name: 'Sales 1', companyId: 'c-1' },
     });
 
-    // Valid before kill
-    await expect(
-      service.validateAccessSession({ sub: 'u-1', sid: 'sid-123', iat: Math.floor(Date.now() / 1000) }),
-    ).resolves.toBeUndefined();
-
-    // Kill session & assert listener fires
     const forceLogoutSpy = jest.fn();
     service.onForceLogout(forceLogoutSpy);
     await service.revokeSessionById('sid-123', 'admin-1');
-    expect(forceLogoutSpy).toHaveBeenCalledWith(
-      expect.objectContaining({ userId: 'u-1', sessionId: 'sid-123' }),
-    );
+    expect(forceLogoutSpy).not.toHaveBeenCalled();
 
-    // Must immediately throw SESSION_REVOKED
+    // Active user continues without session termination errors
     await expect(
       service.validateAccessSession({ sub: 'u-1', sid: 'sid-123', iat: Math.floor(Date.now() / 1000) }),
-    ).rejects.toThrow(UnauthorizedException);
+    ).resolves.toBeUndefined();
   });
 
-  it('revokes legacy tokens without sid when revokeAllUserSessions is triggered', async () => {
+  it('rejects deleted or inactive users cleanly without session termination messages', async () => {
     prisma.user.findUnique = jest.fn().mockResolvedValue({
       id: 'u-2',
-      email: 'sales2@himalayaerp.com',
-      name: 'Sales 2',
-      companyId: 'c-1',
-      isActive: true,
+      isActive: false,
+      deletedAt: null,
       roleId: 'r-1',
+      companyId: 'c-1',
     });
-    (prisma as any).refreshSession.findMany.mockResolvedValue([{ id: 'sid-a' }, { id: 'sid-b' }]);
-
-    const oldIat = Math.floor((Date.now() - 10_000) / 1000);
-    await service.revokeAllUserSessions('u-2', 'admin-1');
 
     await expect(
-      service.validateAccessSession({ sub: 'u-2', iat: oldIat }),
+      service.validateAccessSession({ sub: 'u-2', sid: 'sid-2' }),
+    ).rejects.toThrow(UnauthorizedException);
+
+    prisma.user.findUnique = jest.fn().mockResolvedValue({
+      id: 'u-3',
+      isActive: true,
+      deletedAt: new Date(),
+      roleId: 'r-1',
+      companyId: 'c-1',
+    });
+
+    await expect(
+      service.validateAccessSession({ sub: 'u-3', sid: 'sid-3' }),
     ).rejects.toThrow(UnauthorizedException);
   });
 

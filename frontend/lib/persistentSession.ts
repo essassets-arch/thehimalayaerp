@@ -317,13 +317,25 @@ export async function loadPersistentSession(): Promise<PersistedSessionRecord | 
 }
 
 /**
- * Clear ALL 4 persistent layers — ONLY called on manual Logout or explicit Admin session revocation.
+ * Clear ALL 4 persistent layers — called on manual Logout or expired session cleanup.
+ * Awaits IndexedDB & Cache Storage deletion (capped at 400ms) so Android WebViews never abort the cleanup.
  */
-export function clearPersistentSession(): void {
-  if (typeof window === 'undefined') return;
+export function clearPersistentSession(): Promise<void> {
+  if (typeof window === 'undefined') return Promise.resolve();
   clearPersistentCookie('himalaya_refresh_token');
-  void clearIndexedDb();
-  void clearCacheStorage();
+  clearPersistentCookie('accessToken');
+  clearPersistentCookie('token');
+  clearPersistentCookie('himalaya_token');
+  clearPersistentCookie('role');
+  const clearPromise = Promise.allSettled([
+    clearIndexedDb(),
+    clearCacheStorage(),
+  ]).then(() => undefined);
+
+  return Promise.race([
+    clearPromise,
+    new Promise<void>((resolve) => setTimeout(resolve, 400)),
+  ]);
 }
 
 export type SessionProbeResult =

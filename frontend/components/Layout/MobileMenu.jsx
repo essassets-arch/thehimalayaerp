@@ -6,15 +6,15 @@ import {
   Settings, Shield, BarChart3, ClipboardList, Building2,
   LogOut, UserCircle
 } from 'lucide-react';
-import { useRouter, usePathname } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '../../shared/context/AuthContext';
+import { performManualLogout } from '@/store/authStore';
 
 export const MobileMenu = ({ isSuperAdmin = false }) => {
   const [isOpen, setIsOpen] = useState(false);
   const location = { pathname: usePathname(), search: "" };
-  const navigate = useRouter();
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
 
   const navItems = [
     { path: '/dashboard', icon: Home, label: 'Dashboard' },
@@ -54,15 +54,7 @@ export const MobileMenu = ({ isSuperAdmin = false }) => {
 
   const handleLogout = async () => {
     setIsOpen(false);
-    try {
-      await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' });
-    } catch { /* best effort */ }
-    logout();
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login?reason=logged_out';
-    } else {
-      navigate.push('/login?reason=logged_out');
-    }
+    await performManualLogout('/login?reason=logged_out');
   };
 
   return (

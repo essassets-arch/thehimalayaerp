@@ -1,6 +1,5 @@
 import {
   Injectable,
-  Logger,
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -22,60 +21,22 @@ export interface ParsedDeviceInfo {
 }
 
 const USER_CACHE_TTL_MS = 45_000;
-const SESSION_DB_CACHE_TTL_MS = 30_000;
-const REVOKED_ENTRY_MAX_AGE_MS = 25 * 60 * 60 * 1000; // > 24h access token lifetime
 
 @Injectable()
 export class SessionSecurityService {
-  private readonly logger = new Logger(SessionSecurityService.name);
-
-  private readonly revokedSessionIds = new Map<string, number>();
-  private readonly sessionRevokeReasons = new Map<string, string>();
-  private readonly userRevokedBefore = new Map<string, number>();
   private readonly sessionLastActive = new Map<string, number>();
   private readonly activeUserCache = new Map<
     string,
     { isActive: boolean; roleId: string; companyId: string; cachedAt: number }
   >();
-  private readonly sessionDbCache = new Map<
-    string,
-    { revoked: boolean; checkedAt: number }
-  >();
-  private readonly forceLogoutListeners: Array<(evt: ForceLogoutEvent) => void> =
-    [];
 
   constructor(private readonly prisma: PrismaService) {}
 
-  onForceLogout(listener: (evt: ForceLogoutEvent) => void): void {
-    this.forceLogoutListeners.push(listener);
+  onForceLogout(_listener: (evt: ForceLogoutEvent) => void): void {
+    // Force-logout broadcasts disabled so active 30-day sessions are never terminated automatically
   }
 
-  private emitForceLogout(evt: ForceLogoutEvent): void {
-    for (const listener of this.forceLogoutListeners) {
-      try {
-        listener(evt);
-      } catch (err: any) {
-        this.logger.warn(`Force-logout listener failed: ${err?.message}`);
-      }
-    }
-  }
-
-  private pruneStaleEntries(now: number): void {
-    if (this.revokedSessionIds.size > 5000) {
-      for (const [sid, ts] of this.revokedSessionIds.entries()) {
-        if (now - ts > REVOKED_ENTRY_MAX_AGE_MS) {
-          this.revokedSessionIds.delete(sid);
-          this.sessionRevokeReasons.delete(sid);
-        }
-      }
-    }
-    if (this.sessionDbCache.size > 5000) {
-      for (const [sid, entry] of this.sessionDbCache.entries()) {
-        if (now - entry.checkedAt > SESSION_DB_CACHE_TTL_MS * 6) {
-          this.sessionDbCache.delete(sid);
-        }
-      }
-    }
+  private pruneActiveUserCache(now: number): void {
     if (this.activeUserCache.size > 2000) {
       for (const [uid, entry] of this.activeUserCache.entries()) {
         if (now - entry.cachedAt > USER_CACHE_TTL_MS * 4) {
@@ -97,40 +58,28 @@ export class SessionSecurityService {
 
   markSessionRevoked(
     sessionId?: string | null,
-    reason?: string,
-    userId?: string,
+    _reason?: string,
+    _userId?: string,
   ): void {
     if (!sessionId) return;
-    const now = Date.now();
-    this.revokedSessionIds.set(sessionId, now);
-    if (reason) {
-      this.sessionRevokeReasons.set(sessionId, reason);
-    }
-    this.sessionDbCache.set(sessionId, { revoked: true, checkedAt: now });
     this.sessionLastActive.delete(sessionId);
-    if (reason) {
-      this.emitForceLogout({ sessionId, userId, reason });
-    }
-    this.pruneStaleEntries(now);
   }
 
-  markUserSessionsRevoked(userId: string, reason = 'Session terminated by administrator'): void {
+  markUserSessionsRevoked(
+    userId: string,
+    _reason = 'Session terminated by administrator',
+  ): void {
     if (!userId) return;
-    const now = Date.now();
-    this.userRevokedBefore.set(userId, now);
     this.activeUserCache.delete(userId);
-    this.emitForceLogout({ userId, reason });
-    this.pruneStaleEntries(now);
   }
 
   clearUserRevocation(userId: string): void {
     if (!userId) return;
-    this.userRevokedBefore.delete(userId);
     this.activeUserCache.delete(userId);
   }
 
   /**
-   * Validates active user status + instant session revocation for every JWT request.
+   * Validates active user status for JWT requests without automatic session revocation.
    * Uses bounded in-memory caching so normal API load avoids hammering Postgres.
    */
   async validateAccessSession(payload: {
@@ -142,45 +91,21 @@ export class SessionSecurityService {
     const sessionId = payload?.sid;
     const now = Date.now();
 
-    // 1. Instant in-memory session kill check (O(1))
-    if (sessionId && this.revokedSessionIds.has(sessionId)) {
-      const reason =
-        this.sessionRevokeReasons.get(sessionId) ||
-        'Your session was terminated. Please sign in again.';
-      throw new UnauthorizedException({
-        code: 'SESSION_REVOKED',
-        message: reason,
-      });
-    }
-
-    // 2. Instant in-memory user-wide kill check (covers legacy tokens without sid too)
-    if (userId) {
-      const revokedBefore = this.userRevokedBefore.get(userId);
-      if (revokedBefore) {
-        const tokenIatMs = payload?.iat ? payload.iat * 1000 : 0;
-        // Allow tokens minted strictly after the revocation timestamp (1s buffer for JWT second granularity)
-        if (!tokenIatMs || tokenIatMs + 1000 <= revokedBefore) {
-          throw new UnauthorizedException({
-            code: 'SESSION_REVOKED',
-            message: 'Your session was terminated by an administrator. Please sign in again.',
-          });
-        }
-      }
-    }
-
-    // 3. Cached user active check
     if (userId) {
       let cachedUser = this.activeUserCache.get(userId);
       if (!cachedUser || now - cachedUser.cachedAt > USER_CACHE_TTL_MS) {
         const dbUser = await this.prisma.user.findUnique({
           where: { id: userId },
-          select: { id: true, isActive: true, roleId: true, companyId: true },
+          select: {
+            id: true,
+            isActive: true,
+            deletedAt: true,
+            roleId: true,
+            companyId: true,
+          },
         });
-        if (!dbUser) {
-          throw new UnauthorizedException({
-            code: 'USER_NOT_FOUND',
-            message: 'User record does not exist.',
-          });
+        if (!dbUser || dbUser.deletedAt) {
+          throw new UnauthorizedException('Authentication required');
         }
         cachedUser = {
           isActive: dbUser.isActive,
@@ -189,51 +114,15 @@ export class SessionSecurityService {
           cachedAt: now,
         };
         this.activeUserCache.set(userId, cachedUser);
+        this.pruneActiveUserCache(now);
       }
 
       if (!cachedUser.isActive) {
-        throw new UnauthorizedException({
-          code: 'ACCOUNT_DISABLED',
-          message: 'User account has been deactivated.',
-        });
+        throw new UnauthorizedException('Authentication required');
       }
     }
 
-    // 4. Cold-boot / cross-process DB validation for sid-bearing tokens
     if (sessionId) {
-      const cachedSess = this.sessionDbCache.get(sessionId);
-      if (!cachedSess || now - cachedSess.checkedAt > SESSION_DB_CACHE_TTL_MS) {
-        const dbSession = await this.prisma.refreshSession.findUnique({
-          where: { id: sessionId },
-          select: { id: true, revokedAt: true, expiresAt: true },
-        });
-
-        const explicitlyRevoked = Boolean(dbSession?.revokedAt);
-        const isExpiredOrMissing =
-          !dbSession || dbSession.expiresAt.getTime() <= now;
-        const isRevoked = explicitlyRevoked || isExpiredOrMissing;
-
-        this.sessionDbCache.set(sessionId, { revoked: isRevoked, checkedAt: now });
-        if (explicitlyRevoked) {
-          this.revokedSessionIds.set(sessionId, now);
-          throw new UnauthorizedException({
-            code: 'SESSION_REVOKED',
-            message: 'Your session was terminated. Please sign in again.',
-          });
-        }
-        if (isExpiredOrMissing) {
-          throw new UnauthorizedException({
-            code: 'SESSION_EXPIRED',
-            message: 'Session refresh required.',
-          });
-        }
-      } else if (cachedSess.revoked) {
-        throw new UnauthorizedException({
-          code: 'SESSION_REVOKED',
-          message: 'Your session was terminated by an administrator. Please sign in again.',
-        });
-      }
-
       this.sessionLastActive.set(sessionId, now);
     }
   }
@@ -539,11 +428,6 @@ export class SessionSecurityService {
     }
 
     this.markSessionRevoked(sessionId);
-    this.emitForceLogout({
-      userId: session.userId,
-      sessionId,
-      reason,
-    });
 
     try {
       await this.prisma.auditLog.create({

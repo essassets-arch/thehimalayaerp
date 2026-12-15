@@ -41,22 +41,6 @@ export interface AuthLoginResponse {
   };
 }
 
-const MAX_FAILED_LOGIN_ATTEMPTS = 10;
-const ACCOUNT_LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 minutes
-
-function formatWaitDuration(totalSeconds: number): string {
-  const secs = Math.max(1, Math.ceil(totalSeconds));
-  const mins = Math.floor(secs / 60);
-  const remSecs = secs % 60;
-  if (mins > 0 && remSecs > 0) {
-    return `${mins} min ${remSecs} sec`;
-  }
-  if (mins > 0) {
-    return `${mins} ${mins === 1 ? 'minute' : 'minutes'}`;
-  }
-  return `${secs} ${secs === 1 ? 'second' : 'seconds'}`;
-}
-
 @Injectable()
 export class AuthService {
   constructor(
@@ -103,17 +87,6 @@ export class AuthService {
       });
     }
 
-    // Check account lockout
-    if (user.lockedUntil && new Date(user.lockedUntil) > new Date()) {
-      const remainingSeconds = Math.ceil(
-        (new Date(user.lockedUntil).getTime() - Date.now()) / 1000,
-      );
-      throw new UnauthorizedException({
-        code: 'ACCOUNT_LOCKED',
-        message: `Account is temporarily locked. Please try again in ${formatWaitDuration(remainingSeconds)}.`,
-      });
-    }
-
     // Strict bcrypt verification against stored database hash
     let isMatch = user.password
       ? await compareAsync(rawPassword, user.password).catch(() => false)
@@ -125,36 +98,13 @@ export class AuthService {
     }
 
     if (!isMatch) {
-      // Record failed login attempt and lock if threshold exceeded
-      const failedAttempts = (user.failedLoginAttempts || 0) + 1;
-      const willLock = failedAttempts >= MAX_FAILED_LOGIN_ATTEMPTS;
-      const lockedUntil = willLock
-        ? new Date(Date.now() + ACCOUNT_LOCKOUT_DURATION_MS)
-        : null;
-
-      await this.prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginAttempts: failedAttempts,
-          lockedUntil,
-        },
-      });
-
-      if (willLock) {
-        throw new UnauthorizedException({
-          code: 'ACCOUNT_LOCKED',
-          message:
-            'Too many failed login attempts. Your account has been temporarily locked for 5 minutes.',
-        });
-      }
-
       throw new UnauthorizedException({
         code: 'INVALID_CREDENTIALS',
         message: 'Invalid email or password.',
       });
     }
 
-    // If password matches but account was inactive or locked, ensure it is activated and unlocked
+    // Ensure valid-credential logins are always active and clear any legacy lockout fields
     if (!user.isActive || (user.failedLoginAttempts || 0) > 0 || user.lockedUntil) {
       await this.prisma.user.update({
         where: { id: user.id },
@@ -336,10 +286,7 @@ export class AuthService {
     }
 
     if (!matchedSession) {
-      throw new UnauthorizedException({
-        code: 'SESSION_REVOKED',
-        message: 'Your session is no longer active. Please sign in again.',
-      });
+      throw new UnauthorizedException('Invalid or expired session');
     }
 
     // Keep the SAME session ID and slide its expiry forward by 30 days.
@@ -485,9 +432,21 @@ export class AuthService {
           { secret: accessSecret },
         );
         if (verified?.sub) {
+          // Do not auto-restore a session that was explicitly ended via manual Logout
+          if (verified.sid) {
+            const dbSession = await this.prisma.refreshSession
+              .findUnique({
+                where: { id: verified.sid },
+                select: { revokedAt: true },
+              })
+              .catch(() => null);
+            if (dbSession?.revokedAt) {
+              continue;
+            }
+          }
           await this.sessionSecurity?.validateAccessSession(verified);
           const user = await this.usersService.findById(verified.sub);
-          if (user && user.isActive) {
+          if (user && user.isActive && !user.deletedAt) {
             // Slide active RefreshSession expiry forward so a live user never expires mid-month
             if (verified.sid) {
               await this.prisma.refreshSession

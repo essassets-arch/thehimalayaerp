@@ -6,7 +6,7 @@ import Image from 'next/image';
 import Sidebar from '@/components/Sidebar';
 import HeroBanner from '@/components/HeroBanner';
 import ToastContainer from '@/components/ToastContainer';
-import { useAuthStore } from '@/store/authStore';
+import { useAuthStore, performManualLogout } from '@/store/authStore';
 import { useERPStore } from '@/store/erpStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useBadgeStore } from '@/store/badgeStore';
@@ -153,15 +153,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           onMenuToggle={() => setIsSidebarOpen(true)}
           onNavigate={async (id: string) => {
             if (id === 'Logout') {
-              try {
-                await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' });
-              } catch { /* best effort */ }
-              useAuthStore.getState().logout();
-              if (typeof window !== 'undefined') {
-                window.location.href = '/login?reason=logged_out';
-              } else {
-                router.push('/login?reason=logged_out');
-              }
+              await performManualLogout('/login?reason=logged_out');
             }
           }}
           onAddLead={() => router.push('/sales/leads')}

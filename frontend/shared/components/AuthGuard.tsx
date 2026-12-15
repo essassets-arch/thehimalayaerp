@@ -15,7 +15,7 @@
 import { useEffect, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import { loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
+import { clearPersistentSession, loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
 
 /** 
  * Maps route prefixes → roles that are allowed.
@@ -157,6 +157,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
 
       // Case 3: Server explicitly confirmed unauthenticated → redirect to login
       logout();
+      await clearPersistentSession();
       if (!cancelled) setStatus('denied');
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         window.location.href = '/login';
@@ -206,6 +207,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
       }
     };
 
+    void maybeSlideSession();
     document.addEventListener('visibilitychange', maybeSlideSession);
     return () => document.removeEventListener('visibilitychange', maybeSlideSession);
   }, [status, setAccessToken]);
@@ -231,6 +233,7 @@ export default function AuthGuard({ children }: AuthGuardProps) {
       }
 
       logout();
+      await clearPersistentSession();
       setStatus('denied');
       if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
         window.location.href = '/login';

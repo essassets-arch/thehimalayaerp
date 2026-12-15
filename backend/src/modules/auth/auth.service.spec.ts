@@ -10,11 +10,13 @@ import {
   createMockConfigService,
   createMockJwtService,
 } from '../../../test/mocks/services.mock';
+import configuration from '../../config/configuration';
 import { hash } from 'bcrypt';
 
 describe('AuthService', () => {
   let service: AuthService;
   let prisma: ReturnType<typeof createMockPrismaService>;
+  let jwtService: ReturnType<typeof createMockJwtService> & { verifyAsync?: jest.Mock };
   let usersService: {
     findByEmail: jest.Mock;
     findById: jest.Mock;
@@ -23,6 +25,12 @@ describe('AuthService', () => {
 
   beforeEach(async () => {
     prisma = createMockPrismaService();
+    (prisma.refreshSession as any).findUnique = jest.fn().mockResolvedValue(null);
+    (prisma.refreshSession as any).findFirst = jest.fn().mockResolvedValue(null);
+    jwtService = {
+      ...createMockJwtService(),
+      verifyAsync: jest.fn(),
+    };
     usersService = {
       findByEmail: jest.fn(),
       findById: jest.fn(),
@@ -33,7 +41,7 @@ describe('AuthService', () => {
       providers: [
         AuthService,
         { provide: PrismaService, useValue: prisma },
-        { provide: JwtService, useValue: createMockJwtService() },
+        { provide: JwtService, useValue: jwtService },
         { provide: ConfigService, useValue: createMockConfigService() },
         { provide: UsersService, useValue: usersService },
       ],
@@ -67,30 +75,79 @@ describe('AuthService', () => {
       const body = (err as UnauthorizedException).getResponse() as any;
       expect(body.code).toBe('INVALID_CREDENTIALS');
       expect(body.message).toBe('Invalid email or password.');
+      expect(prisma.user.update).not.toHaveBeenCalled();
     }
   });
 
-  it('allows super.admin to synchronize and login with SuperAdmin&67*', async () => {
-    const validHash = await hash('OldPassword@123', 4);
+  it('allows immediate login with right credentials even if legacy lockout fields were set', async () => {
+    const validHash = await hash('RightPass@2026', 4);
     usersService.findByEmail.mockResolvedValue({
-      id: 'user-sa',
-      email: 'super.admin@himalayaerp.com',
+      id: 'user-1',
+      email: 'backoffice@himalayaerp.com',
+      name: 'Back Office',
       isActive: true,
       password: validHash,
-      failedLoginAttempts: 0,
-      lockedUntil: null,
-      role: { id: 'role-sa', code: 'SUPER_ADMIN' },
+      failedLoginAttempts: 12,
+      lockedUntil: new Date(Date.now() + 600_000),
+      role: { id: 'role-1', code: 'BACK_OFFICE' },
       companyId: 'comp-1',
     });
     prisma.user.update = jest.fn().mockResolvedValue({});
 
     const res = await service.login({
-      email: 'super.admin@himalayaerp.com',
-      password: 'SuperAdmin&67*',
+      email: 'backoffice@himalayaerp.com',
+      password: 'RightPass@2026',
     });
 
     expect(res).toBeDefined();
     expect(res.accessToken).toBeDefined();
-    expect(res.user.email).toBe('super.admin@himalayaerp.com');
+    expect(res.refreshToken).toBeDefined();
+    expect(res.user.email).toBe('backoffice@himalayaerp.com');
+    expect(prisma.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'user-1' },
+        data: expect.objectContaining({ failedLoginAttempts: 0, lockedUntil: null }),
+      }),
+    );
+    expect(prisma.refreshSession.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores valid 30-day access session when refresh token is missing and rejects manually logged-out sid', async () => {
+    jwtService.verifyAsync!.mockResolvedValue({ sub: 'user-1', sid: 'sid-active' });
+    usersService.findById.mockResolvedValue({
+      id: 'user-1',
+      email: 'sales1@himalayaerp.com',
+      name: 'Sales 1',
+      isActive: true,
+      deletedAt: null,
+      companyId: 'comp-1',
+      role: { id: 'role-1', code: 'SALES_EXECUTIVE' },
+    });
+    (prisma.refreshSession as any).findUnique.mockResolvedValue({ revokedAt: null });
+
+    const restored = await service.restoreSessionIfValid({ accessToken: 'valid-30d-jwt' });
+    expect(restored.authenticated).toBe(true);
+    expect(restored.accessToken).toBe('valid-30d-jwt');
+
+    (prisma.refreshSession as any).findUnique.mockResolvedValue({ revokedAt: new Date() });
+    const afterLogout = await service.restoreSessionIfValid({ accessToken: 'valid-30d-jwt' });
+    expect(afterLogout).toEqual({ authenticated: false });
+  });
+
+  it('guarantees minimum 30-day JWT access and refresh lifetimes regardless of shorter env overrides', () => {
+    const prevAccess = process.env.JWT_ACCESS_EXPIRES_IN;
+    const prevRefresh = process.env.JWT_REFRESH_EXPIRES_IN;
+    process.env.JWT_ACCESS_EXPIRES_IN = '15m';
+    process.env.JWT_REFRESH_EXPIRES_IN = '7d';
+    try {
+      const cfg = configuration();
+      expect(cfg.jwt.accessExpiresIn).toBe('30d');
+      expect(cfg.jwt.refreshExpiresIn).toBe('30d');
+    } finally {
+      if (prevAccess === undefined) delete process.env.JWT_ACCESS_EXPIRES_IN;
+      else process.env.JWT_ACCESS_EXPIRES_IN = prevAccess;
+      if (prevRefresh === undefined) delete process.env.JWT_REFRESH_EXPIRES_IN;
+      else process.env.JWT_REFRESH_EXPIRES_IN = prevRefresh;
+    }
   });
 });

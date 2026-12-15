@@ -204,7 +204,7 @@ describe('Security Phase D: Independent E2E Tests', () => {
     });
   });
 
-  describe('2. Account Lockout', () => {
+  describe('2. Right-Credential Login Without Lockout', () => {
     let localApp: INestApplication;
     const testEmail = `lockout-${Date.now()}@test.com`;
     let testUserId: string;
@@ -218,7 +218,7 @@ describe('Security Phase D: Independent E2E Tests', () => {
         data: {
           email: testEmail,
           password: passwordHash,
-          name: 'Lockout Test',
+          name: 'No Lockout Test',
           roleId: role!.id,
           companyId,
           publicId: `U-${Date.now()}`,
@@ -232,7 +232,7 @@ describe('Security Phase D: Independent E2E Tests', () => {
       await localApp.close();
     });
 
-    it('Five login failures trigger lockout', async () => {
+    it('Repeated invalid attempts do not lock out the user account', async () => {
       for (let i = 0; i < 5; i++) {
         await api(localApp)
           .post('/auth/login')
@@ -240,35 +240,16 @@ describe('Security Phase D: Independent E2E Tests', () => {
           .send({ email: testEmail, password: 'wrongpassword' });
       }
       const user = await prisma.user.findUnique({ where: { id: testUserId } });
-      expect(user!.failedLoginAttempts).toBeGreaterThanOrEqual(5);
-      expect(user!.lockedUntil).not.toBeNull();
+      expect(user!.failedLoginAttempts).toBe(0);
+      expect(user!.lockedUntil).toBeNull();
     });
 
-    it('Locked users cannot log in even with correct password', async () => {
+    it('Right credentials allow login immediately without waiting', async () => {
       const res = await api(localApp)
         .post('/auth/login')
         .set('X-Forwarded-For', '10.0.1.99')
         .send({ email: testEmail, password: 'admin123' });
-      const body = res.body as ResponseBody;
-      expect(res.status).toBe(401);
-      expect(body.error?.message).toContain('Account is temporarily locked');
-    });
-
-    it('Successful login resets failure count', async () => {
-      await prisma.user.update({
-        where: { id: testUserId },
-        data: { failedLoginAttempts: 3, lockedUntil: null },
-      });
-
-      const res = await api(localApp)
-        .post('/auth/login')
-        .set('X-Forwarded-For', '10.0.1.100')
-        .send({ email: testEmail, password: 'admin123' });
       expect(res.status).toBe(201);
-
-      const user = await prisma.user.findUnique({ where: { id: testUserId } });
-      expect(user!.failedLoginAttempts).toBe(0);
-      expect(user!.lockedUntil).toBeNull();
     });
   });
 

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { usePathname } from 'next/navigation';
-import { useAuthStore } from '@/store/authStore';
+import { useAuthStore, performManualLogout } from '@/store/authStore';
 import { initializePushNotifications } from '@/shared/firebase/messaging';
 import { backendFetch } from '@/lib/backendFetch';
 import {
@@ -55,7 +55,7 @@ const checkIsFlutterApk = (): boolean => {
 
 export default function MandatoryPermissionsModal({ onAllGranted }: MandatoryPermissionsModalProps) {
   const pathname = usePathname();
-  const { isAuthenticated, logout, user, role } = useAuthStore();
+  const { isAuthenticated, user, role } = useAuthStore();
 
   // Exempt entire dispatch user panel and dispatch users from mandatory permissions gate.
   // Dispatch users enter directly without any blocking permission modal. Location is handled contextually during punch in/out.
@@ -639,13 +639,7 @@ export default function MandatoryPermissionsModal({ onAllGranted }: MandatoryPer
    */
   const handleLogout = async () => {
     setIsLoggingOut(true);
-    try {
-      await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' }).catch(() => {});
-    } catch {}
-    logout();
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login?reason=logged_out';
-    }
+    await performManualLogout('/login?reason=logged_out');
   };
 
   // Completion Watcher: When both are verified, unlock workspace

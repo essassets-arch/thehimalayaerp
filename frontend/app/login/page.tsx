@@ -4,8 +4,8 @@ import { useState, useEffect } from 'react';
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/authStore';
-import { loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
-import { KeyRound, Mail, ShieldCheck, Eye, EyeOff, Lock } from 'lucide-react';
+import { clearPersistentSession, loadPersistentSession, probeServerSessionWithRetry, savePersistentSession } from '@/lib/persistentSession';
+import { KeyRound, Mail, ShieldCheck, Eye, EyeOff } from 'lucide-react';
 
 function extractRoleString(rawRole: any): string {
   if (!rawRole) return '';
@@ -137,22 +137,6 @@ export default function LoginPage() {
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [sessionRevokedNotice, setSessionRevokedNotice] = useState<string>('');
-
-  // Show notice when redirected from an admin-terminated session
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams(window.location.search);
-    const reason = params.get('reason');
-    const customMsg = params.get('msg');
-    if (reason === 'session_revoked') {
-      setSessionRevokedNotice(
-        customMsg || 'Your session was terminated by an administrator. Please sign in again.',
-      );
-    } else if (reason === 'session_expired') {
-      setSessionRevokedNotice('Your session has expired. Please sign in again to continue.');
-    }
-  }, []);
 
   // If already logged in (or 30-day refresh cookie is still valid), automatically navigate to the user's dashboard
   useEffect(() => {
@@ -162,13 +146,14 @@ export default function LoginPage() {
       if (typeof window !== 'undefined') {
         const params = new URLSearchParams(window.location.search);
         const reason = params.get('reason');
-        // Only skip auto-restore when explicitly logged out by user or revoked by admin.
-        // If someone landed here from an old ?reason=session_expired link, still try recovering a valid 30d session first.
-        if (reason === 'logged_out' || reason === 'session_revoked') {
+        // Only skip auto-restore when explicitly logged out by user
+        if (reason === 'logged_out') {
           try {
             useAuthStore.getState().logout?.();
+            await clearPersistentSession();
             localStorage.removeItem('token');
             localStorage.removeItem('himalaya_token');
+            localStorage.removeItem('himalaya_refresh_token');
             localStorage.removeItem('erpUser');
             localStorage.removeItem('auth-storage');
             sessionStorage.clear();
@@ -688,32 +673,6 @@ export default function LoginPage() {
 
             {/* Error Banner */}
             {error && <div className="login-error">{error}</div>}
-
-            {/* Session Revoked / Expired Banner */}
-            {sessionRevokedNotice && !error && (
-              <div
-                style={{
-                  background: '#fffbeb',
-                  border: '1px solid #fcd34d',
-                  color: '#92400e',
-                  borderRadius: '10px',
-                  padding: '10px 12px',
-                  marginBottom: '12px',
-                  fontSize: '12.5px',
-                  fontWeight: 600,
-                  lineHeight: 1.45,
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '8px',
-                }}
-              >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0, marginTop: '1px' }}>
-                  <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
-                  <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-                </svg>
-                <span>{sessionRevokedNotice}</span>
-              </div>
-            )}
 
             {/* Form */}
             <form onSubmit={handleLoginSubmit} className="login-form">

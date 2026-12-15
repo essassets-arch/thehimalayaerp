@@ -7,6 +7,7 @@ import Image from 'next/image';
 import * as Lucide from 'lucide-react';
 import { LogOut } from 'lucide-react';
 import { useAuth } from '../shared/context/AuthContext';
+import { performManualLogout } from '@/store/authStore';
 import { useAbility } from '../shared/context/AbilityContext';
 import { useBadges } from '../shared/context/BadgeContext';
 import { navigationConfig } from '../config/navigationConfig';
@@ -14,7 +15,7 @@ import { getNavigationForPath } from '../config/navigationHelpers';
 import { DASHBOARD_REDIRECTS } from '../config/routeConfig';
 
 export default function Sidebar({ isOpen, onClose }) {
-  const { user, logout, switchRole, allRoles, userMenu } = useAuth();
+  const { user, switchRole, allRoles, userMenu } = useAuth();
   const ability = useAbility();
   const navigate = useRouter();
   const pathname = usePathname();
@@ -81,16 +82,8 @@ export default function Sidebar({ isOpen, onClose }) {
 
   const handleLogoutClick = async (e) => {
     e.preventDefault();
-    try {
-      await fetch('/api/backend/auth/logout', { method: 'POST', credentials: 'include' });
-    } catch { /* best effort */ }
-    logout();
     onClose();
-    if (typeof window !== 'undefined') {
-      window.location.href = '/login?reason=logged_out';
-    } else {
-      navigate.replace('/login?reason=logged_out');
-    }
+    await performManualLogout('/login?reason=logged_out');
   };
 
   const isSubItemActive = (subPath) => {

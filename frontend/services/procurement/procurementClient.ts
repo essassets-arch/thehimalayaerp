@@ -1,5 +1,6 @@
 import { useAuthStore } from '../../store/authStore';
-import { ensureAccessToken } from '../../lib/backendFetch';
+import { ensureAccessToken, tryRefreshTokenDetailed } from '../../lib/backendFetch';
+import { clearPersistentSession } from '../../lib/persistentSession';
 
 export type ProcurementApiError = {
   status: number;
@@ -95,18 +96,24 @@ export async function procurementRequest<T>(
   });
 
   if (response.status === 401 && typeof window !== 'undefined') {
-    const refreshedToken = await ensureAccessToken();
-    if (refreshedToken) {
-      headers.Authorization = `Bearer ${refreshedToken}`;
+    const refreshStatus = await tryRefreshTokenDetailed();
+    if (refreshStatus === 'refreshed') {
+      const refreshedToken = useAuthStore.getState().accessToken;
+      if (refreshedToken) {
+        headers.Authorization = `Bearer ${refreshedToken}`;
+      }
       response = await fetch(url, {
         method,
         headers,
         body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
         signal: options?.signal,
       });
-    }
-    if (response.status === 401) {
+    } else if (refreshStatus === 'unauthorized') {
       useAuthStore.getState().logout?.();
+      await clearPersistentSession();
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
     }
   }
 

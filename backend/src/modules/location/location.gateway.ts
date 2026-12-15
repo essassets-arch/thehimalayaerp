@@ -44,39 +44,14 @@ export class LocationGateway
     private readonly configService: ConfigService,
     private readonly locationService: LocationService,
     @Optional() private readonly sessionSecurity?: SessionSecurityService,
-  ) {
-    this.sessionSecurity?.onForceLogout((evt) => {
-      this.broadcastForceLogout(evt);
-    });
-  }
+  ) {}
 
-  broadcastForceLogout(evt: {
+  broadcastForceLogout(_evt: {
     userId?: string;
     sessionId?: string;
     reason: string;
   }) {
-    if (!this.server) return;
-    const payload = {
-      code: 'SESSION_REVOKED',
-      reason: evt.reason || 'Your session was terminated by an administrator.',
-      sessionId: evt.sessionId || null,
-      userId: evt.userId || null,
-      timestamp: new Date().toISOString(),
-    };
-
-    if (evt.sessionId) {
-      const room = `session:${evt.sessionId}`;
-      this.server.to(room).emit('session:force-logout', payload);
-      setTimeout(() => {
-        this.server.in(room).disconnectSockets(true);
-      }, 250);
-    } else if (evt.userId) {
-      const room = `user:${evt.userId}`;
-      this.server.to(room).emit('session:force-logout', payload);
-      setTimeout(() => {
-        this.server.in(room).disconnectSockets(true);
-      }, 250);
-    }
+    // Disabled: active 30-day sessions must never be terminated via WebSocket force-logout
   }
 
   /**
