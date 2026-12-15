@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import * as Lucide from 'lucide-react';
 import { backendFetch } from '@/lib/backendFetch';
-import BusinessReportRecords from '../components/BusinessReportRecords';
 import "../components/dashboard.css";
 
 function formatMetric(metric) {
@@ -125,23 +124,23 @@ export default function BusinessReportsPage() {
       const [{ jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
       const doc = new jsPDF();
       for (const [index, section] of sections.entries()) {
-      if (index) doc.addPage();
-      doc.setFontSize(16); doc.text(section.title, 14, 18);
-      doc.setFontSize(9); doc.text('Period: ' + report.period.label, 14, 26);
-      doc.text('Generated: ' + report.generatedAt, 14, 32);
-      const labels = [['Branch', 'branchId', 'branches'], ['Customer', 'customerId', 'customers'], ['Vendor', 'vendorId', 'vendors'], ['Product', 'productId', 'products']];
-      const selected = labels.map(([label, field, options]) => label + ': ' + (report.filters[options].find(option => option.id === report.appliedFilters[field])?.name || (report.appliedFilters[field] ? report.appliedFilters[field] : 'All'))).join(' | ');
-      const filterLines = doc.splitTextToSize(selected, 180);
-      doc.text(filterLines, 14, 39);
-      const notes = doc.splitTextToSize(section.scope, 180);
-      const noteY = 43 + filterLines.length * 4;
-      doc.text(notes, 14, noteY);
-      autoTable(doc, {
-        startY: noteY + notes.length * 4 + 5,
-        head: [['Metric', 'Value', 'Unit']],
-        body: section.metrics.map(metric => [metric.label, metric.value == null ? 'Not recorded' : Number(metric.value).toLocaleString('en-IN', { maximumFractionDigits: 2 }), metric.value == null ? '' : metric.unit]),
-        styles: { fontSize: 9, cellPadding: 3 }, headStyles: { fillColor: [37, 99, 235] },
-      });
+        if (index) doc.addPage();
+        doc.setFontSize(16); doc.text(section.title, 14, 18);
+        doc.setFontSize(9); doc.text('Period: ' + report.period.label, 14, 26);
+        doc.text('Generated: ' + report.generatedAt, 14, 32);
+        const labels = [['Branch', 'branchId', 'branches'], ['Customer', 'customerId', 'customers'], ['Vendor', 'vendorId', 'vendors'], ['Product', 'productId', 'products']];
+        const selected = labels.map(([label, field, options]) => label + ': ' + (report.filters[options].find(option => option.id === report.appliedFilters[field])?.name || (report.appliedFilters[field] ? report.appliedFilters[field] : 'All'))).join(' | ');
+        const filterLines = doc.splitTextToSize(selected, 180);
+        doc.text(filterLines, 14, 39);
+        const notes = doc.splitTextToSize(section.scope, 180);
+        const noteY = 43 + filterLines.length * 4;
+        doc.text(notes, 14, noteY);
+        autoTable(doc, {
+          startY: noteY + notes.length * 4 + 5,
+          head: [['Metric', 'Value', 'Unit']],
+          body: section.metrics.map(metric => [metric.label, metric.value == null ? 'Not recorded' : Number(metric.value).toLocaleString('en-IN', { maximumFractionDigits: 2 }), metric.value == null ? '' : metric.unit]),
+          styles: { fontSize: 9, cellPadding: 3 }, headStyles: { fillColor: [37, 99, 235] },
+        });
       }
       saveBlob(doc.output('blob'), key + '-report-' + report.period.startDate + '-to-' + report.period.endDate + '.pdf');
     } catch (error) {
@@ -406,7 +405,7 @@ export default function BusinessReportsPage() {
               </span>
             )}
           </div>
-          <button 
+          <button
             onClick={clearFilters}
             style={{ fontSize: '12px', color: '#ef4444', background: 'none', border: 'none', fontWeight: 700, cursor: 'pointer', padding: '4px 8px' }}
           >
@@ -575,7 +574,6 @@ export default function BusinessReportsPage() {
               </section>
             ))}
           </div>
-          <BusinessReportRecords key={buildReportParams().toString()} catalog={report.registers} params={buildReportParams().toString()} refreshKey={report.generatedAt} />
         </>
       )}
 
@@ -585,7 +583,7 @@ export default function BusinessReportsPage() {
           <Lucide.Printer size={18} color="#2563eb" /> Executive Document Export Center
         </h3>
         <p style={{ margin: '0 0 16px', color: '#64748b', fontSize: '12.5px' }}>
-          Export the displayed summaries with active filters, recorded values and scope notes. Use Detailed Module Reports above to export every matching record.
+          Export the displayed summaries with active filters, recorded values and scope notes.
         </p>
 
         <div className="business-reports-export-grid">
