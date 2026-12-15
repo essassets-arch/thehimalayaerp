@@ -403,11 +403,7 @@ export default function HeroBanner({
     }
   };
 
-  // Mandatory real-time location fetch automatically on website load
-  useEffect(() => {
-    fetchRealTimeLocation();
-  }, []);
-
+  // Fetch live GPS only when the attendance punch modal is opened (avoids unnecessary GPS + reverse-geocode load on every route mount)
   useEffect(() => {
     if (showPunchModal) {
       fetchRealTimeLocation();
@@ -415,6 +411,7 @@ export default function HeroBanner({
   }, [showPunchModal]);
 
   useEffect(() => {
+    if (!showPunchModal) return;
     const updateTime = () => {
       const now = new Date();
       setLiveClock(now.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }));
@@ -423,7 +420,7 @@ export default function HeroBanner({
     updateTime();
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
-  }, []);
+  }, [showPunchModal]);
 
   const startCameraFeed = async () => {
     setCameraError(null);

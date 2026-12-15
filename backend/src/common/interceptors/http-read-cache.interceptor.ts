@@ -26,8 +26,8 @@ interface CachedReadEntry {
  */
 @Injectable()
 export class HttpReadCacheInterceptor implements NestInterceptor {
-  private static readonly CACHE_TTL_MS = 15_000;
-  private static readonly MAX_ENTRIES = 300;
+  private static readonly CACHE_TTL_MS = 20_000;
+  private static readonly MAX_ENTRIES = 500;
   private static readonly cache = new Map<string, CachedReadEntry>();
   private static readonly inflight = new Map<string, Observable<unknown>>();
 
@@ -51,8 +51,28 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
     '/database-backup',
   ];
 
+  // Background telemetry, presence pings, and read-receipt writes must not wipe out
+  // unrelated ERP dashboards/lists for every connected user every few seconds.
+  private static readonly NON_INVALIDATING_WRITE_SEGMENTS = [
+    '/location',
+    '/heartbeat',
+    '/live-map',
+    '/active-sessions',
+    '/notifications',
+    '/auth/',
+    '/audit-logs',
+  ];
+
   static clearAll(): void {
     HttpReadCacheInterceptor.cache.clear();
+  }
+
+  private isNonInvalidatingWritePath(url: string): boolean {
+    const lower = url.toLowerCase();
+    for (const seg of HttpReadCacheInterceptor.NON_INVALIDATING_WRITE_SEGMENTS) {
+      if (lower.includes(seg)) return true;
+    }
+    return false;
   }
 
   private isCacheablePath(url: string): boolean {
@@ -84,9 +104,13 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
     const req = httpCtx.getRequest<any>();
     const res = httpCtx.getResponse<any>();
     const method = String(req?.method || 'GET').toUpperCase();
+    const url = String(req?.originalUrl || req?.url || '');
 
-    // Any state-changing request invalidates the read cache immediately upon completion
+    // Any business state-changing request invalidates the read cache immediately upon completion
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      if (this.isNonInvalidatingWritePath(url)) {
+        return next.handle();
+      }
       return next.handle().pipe(
         finalize(() => {
           HttpReadCacheInterceptor.clearAll();
@@ -98,7 +122,6 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
       return next.handle();
     }
 
-    const url = String(req?.originalUrl || req?.url || '');
     if (!url || !this.isCacheablePath(url)) {
       return next.handle();
     }

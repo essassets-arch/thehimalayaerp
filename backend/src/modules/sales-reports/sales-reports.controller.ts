@@ -8,6 +8,14 @@ import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
 export class SalesReportsController {
   constructor(private readonly salesReportsService: SalesReportsService) {}
 
+  private extractRoleCode(req: any): string {
+    const rawRole = req?.user?.role;
+    if (typeof rawRole === 'object' && rawRole !== null) {
+      return String(rawRole.code || rawRole.name || '');
+    }
+    return String(req?.user?.roleCode || rawRole || '');
+  }
+
   @RequirePermissions('sales.salesreports.read')
   @Get('summary')
   async getSummary(
@@ -21,7 +29,7 @@ export class SalesReportsController {
       dateFrom,
       dateTo,
       req.user?.sub,
-      req.user?.role,
+      this.extractRoleCode(req),
       companyId,
     );
   }
@@ -41,7 +49,7 @@ export class SalesReportsController {
       dateTo,
       parseInt(limit, 10) || 10,
       req.user?.sub,
-      req.user?.role,
+      this.extractRoleCode(req),
       companyId,
     );
   }
@@ -59,7 +67,7 @@ export class SalesReportsController {
       dateFrom,
       dateTo,
       req.user?.sub,
-      req.user?.role,
+      this.extractRoleCode(req),
       companyId,
     );
   }

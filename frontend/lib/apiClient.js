@@ -1063,6 +1063,8 @@ function shouldProxyToBackend(path) {
 const proxyReadCache = new Map();
 const proxyPendingReads = new Map();
 const PROXY_GET_CACHE_TTL_MS = 15_000;
+const PROXY_CACHE_MAX_ENTRIES = 300;
+const NON_INVALIDATING_PROXY_SEGMENTS = ['/location', '/heartbeat', '/live-map', '/active-sessions', '/notifications', '/auth/'];
 
 if (typeof window !== 'undefined') {
   window.addEventListener('auth:logout', () => {
@@ -1080,7 +1082,11 @@ async function proxyRequest(method, path, body = null) {
   const url = `${baseUrl}${targetPath}`;
 
   if (method !== 'GET') {
-    proxyReadCache.clear();
+    const lowerPath = targetPath.toLowerCase();
+    const skipClear = NON_INVALIDATING_PROXY_SEGMENTS.some((seg) => lowerPath.includes(seg));
+    if (!skipClear) {
+      proxyReadCache.clear();
+    }
   } else {
     const cached = proxyReadCache.get(url);
     if (cached && cached.expiresAt > Date.now()) {
@@ -1174,6 +1180,10 @@ async function proxyRequest(method, path, body = null) {
         : ok(data, 'Success (via NestJS)');
 
       if (method === 'GET' && result?.success !== false) {
+        if (proxyReadCache.size >= PROXY_CACHE_MAX_ENTRIES) {
+          const oldestKey = proxyReadCache.keys().next().value;
+          if (oldestKey) proxyReadCache.delete(oldestKey);
+        }
         proxyReadCache.set(url, { data: result, expiresAt: Date.now() + PROXY_GET_CACHE_TTL_MS });
       }
       return result;

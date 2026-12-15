@@ -188,30 +188,43 @@ export const normalizeStateForStore = (rawState: any) => {
     });
   }
 
-  // Normalize POs
+  // Normalize POs cleanly using an indexed GRN lookup map (O(PO * Items + GRN))
   if (Array.isArray(stateObj.procurement?.purchaseOrders)) {
+    const grnsByPoId = new Map<string, any[]>();
+    const allGrns = Array.isArray(stateObj.procurement?.goodsReceiptNotes)
+      ? stateObj.procurement.goodsReceiptNotes
+      : [];
+    for (const g of allGrns) {
+      if (!g?.poId || g.grnType === 'REPLACEMENT' || g.isReplacementGRN) continue;
+      let bucket = grnsByPoId.get(g.poId);
+      if (!bucket) {
+        bucket = [];
+        grnsByPoId.set(g.poId, bucket);
+      }
+      bucket.push(g);
+    }
+
     stateObj.procurement.purchaseOrders.forEach((po: any) => {
       if (Array.isArray(po.items)) {
+        const poAllGRNs = grnsByPoId.get(po.id) || [];
         po.items.forEach((item: any) => {
           if (item.orderedQuantity !== undefined && item.orderedQty === undefined) item.orderedQty = item.orderedQuantity;
           if (item.orderedQty !== undefined && item.orderedQuantity === undefined) item.orderedQuantity = item.orderedQty;
           if (item.unitRate !== undefined && item.rate === undefined) item.rate = item.unitRate;
           if (item.rate !== undefined && item.unitRate === undefined) item.unitRate = item.rate;
 
-          // Calculate remainingSupplyQty dynamically based on APPROVED GRNs
-          const poGRNs = (stateObj.procurement?.goodsReceiptNotes || []).filter((g: any) => g.poId === po.id && g.grnType !== 'REPLACEMENT' && !g.isReplacementGRN && (g.status === 'FINANCE_AUDIT_APPROVED' || g.status === 'FINANCE_APPROVED'));
-          const cumulativeAccepted = poGRNs.reduce((sum: number, g: any) => {
+          let cumulativeAccepted = 0;
+          let cumulativeDelivered = 0;
+          let cumulativeRejected = 0;
+          for (const g of poAllGRNs) {
             const gItem = (g.items || []).find((it: any) => it.materialId === item.materialId);
-            return sum + Number(gItem?.acceptedQuantity || gItem?.acceptedQty || 0);
-          }, 0);
-          const cumulativeDelivered = (stateObj.procurement?.goodsReceiptNotes || []).filter((g: any) => g.poId === po.id && g.grnType !== 'REPLACEMENT' && !g.isReplacementGRN).reduce((sum: number, g: any) => {
-            const gItem = (g.items || []).find((it: any) => it.materialId === item.materialId);
-            return sum + Number(gItem?.receivedQuantity || gItem?.receivedQty || gItem?.deliveredQty || 0);
-          }, 0);
-          const cumulativeRejected = (stateObj.procurement?.goodsReceiptNotes || []).filter((g: any) => g.poId === po.id && g.grnType !== 'REPLACEMENT' && !g.isReplacementGRN).reduce((sum: number, g: any) => {
-            const gItem = (g.items || []).find((it: any) => it.materialId === item.materialId);
-            return sum + Number(gItem?.rejectedQuantity || gItem?.rejectedQty || 0);
-          }, 0);
+            if (!gItem) continue;
+            cumulativeDelivered += Number(gItem.receivedQuantity || gItem.receivedQty || gItem.deliveredQty || 0);
+            cumulativeRejected += Number(gItem.rejectedQuantity || gItem.rejectedQty || 0);
+            if (g.status === 'FINANCE_AUDIT_APPROVED' || g.status === 'FINANCE_APPROVED') {
+              cumulativeAccepted += Number(gItem.acceptedQuantity || gItem.acceptedQty || 0);
+            }
+          }
 
           item.cumulativeAcceptedQty = cumulativeAccepted;
           item.cumulativeDeliveredQty = cumulativeDelivered;
@@ -255,39 +268,57 @@ export const normalizeStateForStore = (rawState: any) => {
   return stateObj;
 };
 
+const lastPersistedSerialized: Record<string, string> = {};
+let persistVersionFlagsWritten = false;
+let pendingPersistState: any = null;
+let pendingPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let unloadPersistBound = false;
+
+const setStorageItemIfChanged = (storageKey: string, serialized: string) => {
+  if (lastPersistedSerialized[storageKey] === serialized) return;
+  lastPersistedSerialized[storageKey] = serialized;
+  setStorageItem(storageKey, serialized);
+};
+
 const persistToStorage = (state: any) => {
   try {
     if (typeof window !== 'undefined' && window.localStorage) {
-      setStorageItem('erp_procurement_data_version_2', '2');
-      if (Array.isArray(state.materialRejections)) setStorageItem('erp_material_rejections', JSON.stringify(state.materialRejections));
-      if (Array.isArray(state.procurementAuditLogs)) setStorageItem('erp_procurement_audit_logs', JSON.stringify(state.procurementAuditLogs));
-      if (Array.isArray(state.procurementDocuments)) setStorageItem('erp_procurement_documents', JSON.stringify(state.procurementDocuments));
-      if (Array.isArray(state.procurementNotifications)) setStorageItem('erp_procurement_notifications', JSON.stringify(state.procurementNotifications));
-      if (Array.isArray(state.materialReplacementSchedules)) setStorageItem('erp_material_replacement_schedules', JSON.stringify(state.materialReplacementSchedules));
-      if (Array.isArray(state.replacementReceipts)) setStorageItem('erp_replacement_receipts', JSON.stringify(state.replacementReceipts));
-      
-      if (state.procurement) {
-        setStorageItem('erp_procurement', JSON.stringify({
-          materialIndents: (state.procurement.materialIndents || []).slice(0, 10),
-          purchaseOrders: (state.procurement.purchaseOrders || []).slice(0, 10),
-          goodsReceiptNotes: (state.procurement.goodsReceiptNotes || []).slice(0, 10),
-        }));
-        // Keep fallback keys updated for non-migrated or legacy reader pages (lightweight fallback only)
-        setStorageItem('erp_material_indents', JSON.stringify((state.procurement.materialIndents || []).slice(0, 10)));
-        setStorageItem('erp_purchase_orders', JSON.stringify((state.procurement.purchaseOrders || []).slice(0, 10)));
-        setStorageItem('erp_goods_receipts', JSON.stringify((state.procurement.goodsReceiptNotes || []).slice(0, 10)));
+      if (!persistVersionFlagsWritten) {
+        setStorageItemIfChanged('erp_procurement_data_version_2', '2');
+        setStorageItemIfChanged('erp_procurement_data_version', '1');
+        persistVersionFlagsWritten = true;
       }
 
-      setStorageItem('erp_procurement_data_version', '1');
+      if (Array.isArray(state.materialRejections)) setStorageItemIfChanged('erp_material_rejections', JSON.stringify(state.materialRejections));
+      if (Array.isArray(state.procurementAuditLogs)) setStorageItemIfChanged('erp_procurement_audit_logs', JSON.stringify(state.procurementAuditLogs));
+      if (Array.isArray(state.procurementDocuments)) setStorageItemIfChanged('erp_procurement_documents', JSON.stringify(state.procurementDocuments));
+      if (Array.isArray(state.procurementNotifications)) setStorageItemIfChanged('erp_procurement_notifications', JSON.stringify(state.procurementNotifications));
+      if (Array.isArray(state.materialReplacementSchedules)) setStorageItemIfChanged('erp_material_replacement_schedules', JSON.stringify(state.materialReplacementSchedules));
+      if (Array.isArray(state.replacementReceipts)) setStorageItemIfChanged('erp_replacement_receipts', JSON.stringify(state.replacementReceipts));
+
+      if (state.procurement) {
+        const indents = (state.procurement.materialIndents || []).slice(0, 10);
+        const pos = (state.procurement.purchaseOrders || []).slice(0, 10);
+        const grns = (state.procurement.goodsReceiptNotes || []).slice(0, 10);
+        setStorageItemIfChanged('erp_procurement', JSON.stringify({
+          materialIndents: indents,
+          purchaseOrders: pos,
+          goodsReceiptNotes: grns,
+        }));
+        // Keep fallback keys updated for non-migrated or legacy reader pages (lightweight fallback only)
+        setStorageItemIfChanged('erp_material_indents', JSON.stringify(indents));
+        setStorageItemIfChanged('erp_purchase_orders', JSON.stringify(pos));
+        setStorageItemIfChanged('erp_goods_receipts', JSON.stringify(grns));
+      }
+
+      if (process.env.NEXT_PUBLIC_BACKEND_CUSTOMERS_WRITE !== 'true') {
+        setStorageItemIfChanged('erp_customers', JSON.stringify(state.customers || []));
+      }
 
       // Check feature flags to strip data if backend write mode is enabled
       const salesToPersist = { ...state.sales };
       if (process.env.NEXT_PUBLIC_BACKEND_LEADS_WRITE !== 'false') {
         salesToPersist.leads = [];
-      }
-
-      if (process.env.NEXT_PUBLIC_BACKEND_CUSTOMERS_WRITE !== 'true') {
-        setStorageItem('erp_customers', JSON.stringify(state.customers || []));
       }
 
       // Canonical persisted store snapshot under required key
@@ -308,45 +339,56 @@ const persistToStorage = (state: any) => {
         },
         version: MATERIAL_FLOW_STORE_VERSION,
       };
-      setStorageItem('himalaya-erp-store', safeStringify(unifiedStoreSnapshot));
-      
-      if (Array.isArray(state.notifications)) {
-        setStorageItem('erp_notifications', JSON.stringify(state.notifications));
-      }
-      if (Array.isArray(state.vendorReturns)) {
-        setStorageItem('erp_vendor_returns', JSON.stringify(state.vendorReturns));
-      }
-      if (Array.isArray(state.vendorInvoices)) {
-        setStorageItem('erp_vendor_invoices', JSON.stringify(state.vendorInvoices));
-      }
-      if (Array.isArray(state.vendorPayments)) {
-        setStorageItem('erp_vendor_payments', JSON.stringify(state.vendorPayments));
-      }
-      if (Array.isArray(state.rawInventory)) {
-        setStorageItem('erp_inventory', JSON.stringify(state.rawInventory));
-      }
-      if (Array.isArray(state.analysisRequests)) {
-        setStorageItem('erp_analysis_requests_v1', JSON.stringify(state.analysisRequests));
-      }
-      if (Array.isArray(state.qcInspections)) {
-        setStorageItem('erp_qc_inspections', JSON.stringify(state.qcInspections));
-      }
-      if (Array.isArray(state.employees)) {
-        setStorageItem('erp_employees', JSON.stringify(state.employees));
-      }
-      if (Array.isArray(state.payrollBatches)) {
-        setStorageItem('erp_payroll_batches_v2', JSON.stringify(state.payrollBatches));
-      }
-      if (Array.isArray(state.salaries)) {
-        setStorageItem('erp_salaries_v2', JSON.stringify(state.salaries));
-      }
-      if (Array.isArray(state.payrollRuns)) {
-        setStorageItem('erp_payroll_runs', JSON.stringify(state.payrollRuns));
-      }
+      setStorageItemIfChanged('himalaya-erp-store', safeStringify(unifiedStoreSnapshot));
+
+      if (Array.isArray(state.notifications)) setStorageItemIfChanged('erp_notifications', JSON.stringify(state.notifications));
+      if (Array.isArray(state.vendorReturns)) setStorageItemIfChanged('erp_vendor_returns', JSON.stringify(state.vendorReturns));
+      if (Array.isArray(state.vendorInvoices)) setStorageItemIfChanged('erp_vendor_invoices', JSON.stringify(state.vendorInvoices));
+      if (Array.isArray(state.vendorPayments)) setStorageItemIfChanged('erp_vendor_payments', JSON.stringify(state.vendorPayments));
+      if (Array.isArray(state.rawInventory)) setStorageItemIfChanged('erp_inventory', JSON.stringify(state.rawInventory));
+      if (Array.isArray(state.analysisRequests)) setStorageItemIfChanged('erp_analysis_requests_v1', JSON.stringify(state.analysisRequests));
+      if (Array.isArray(state.qcInspections)) setStorageItemIfChanged('erp_qc_inspections', JSON.stringify(state.qcInspections));
+      if (Array.isArray(state.employees)) setStorageItemIfChanged('erp_employees', JSON.stringify(state.employees));
+      if (Array.isArray(state.payrollBatches)) setStorageItemIfChanged('erp_payroll_batches_v2', JSON.stringify(state.payrollBatches));
+      if (Array.isArray(state.salaries)) setStorageItemIfChanged('erp_salaries_v2', JSON.stringify(state.salaries));
+      if (Array.isArray(state.payrollRuns)) setStorageItemIfChanged('erp_payroll_runs', JSON.stringify(state.payrollRuns));
     }
   } catch (e: any) {
     console.error('Failed to persist ERP state to localStorage', e);
   }
+};
+
+const flushPendingPersist = () => {
+  if (pendingPersistTimer !== null) {
+    clearTimeout(pendingPersistTimer);
+    pendingPersistTimer = null;
+  }
+  if (pendingPersistState) {
+    const toFlush = pendingPersistState;
+    pendingPersistState = null;
+    persistToStorage(toFlush);
+  }
+};
+
+const schedulePersistToStorage = (state: any) => {
+  if (typeof window === 'undefined') return;
+  if (!unloadPersistBound) {
+    unloadPersistBound = true;
+    window.addEventListener('pagehide', flushPendingPersist);
+    window.addEventListener('beforeunload', flushPendingPersist);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          flushPendingPersist();
+        }
+      });
+    }
+  }
+  pendingPersistState = state;
+  if (pendingPersistTimer !== null) return;
+  pendingPersistTimer = setTimeout(() => {
+    flushPendingPersist();
+  }, 220);
 };
 
 const matchOrderId = (item: any, targetId: string) => {
@@ -1294,13 +1336,13 @@ function generateVerifiedPaymentReceiptPure(state: any, paymentId: string, actor
 export const useERPStore = create((set: any, get: any) => ({
   state: getInitialStateFromStorage(),
   setState: (newState: any) => {
-    const normalized = normalizeStateForStore(newState);
     const currentState = get().state;
+    const normalized = normalizeStateForStore(newState);
     if (deepEqual(normalized, currentState)) {
       return;
     }
-    persistToStorage(normalized);
     set({ state: normalized });
+    schedulePersistToStorage(normalized);
   },
   replaceCustomerCache: (customers: any[]) => {
     set((current: any) => ({

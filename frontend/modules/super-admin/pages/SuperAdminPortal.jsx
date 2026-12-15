@@ -316,8 +316,15 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
   }, []);
 
   useEffect(() => {
-    fetchRealCatalogCategories();
-  }, [fetchRealCatalogCategories]);
+    if (view === 'products') {
+      fetchRealCatalogCategories();
+      return;
+    }
+    const timer = setTimeout(() => {
+      fetchRealCatalogCategories();
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, [view, fetchRealCatalogCategories]);
 
   const [productsList, setProductsList] = useState([]);
 

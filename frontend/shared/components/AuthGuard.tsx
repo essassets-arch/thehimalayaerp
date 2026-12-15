@@ -83,6 +83,12 @@ export default function AuthGuard({ children }: AuthGuardProps) {
         return;
       }
 
+      // Fast path: when session is already hydrated in memory, skip async IndexedDB/CacheStorage reads
+      if (accessToken && !accessToken.startsWith('demo-token-') && user && role) {
+        if (!cancelled) setStatus('allowed');
+        return;
+      }
+
       // Case 1: Recover from memory, localStorage, cookies, IndexedDB, or Cache Storage (survives Android APK kills)
       const persisted = await loadPersistentSession();
       const effectiveToken = accessToken || persisted?.accessToken || null;

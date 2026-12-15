@@ -55,6 +55,21 @@ export class SuperAdminService implements OnApplicationBootstrap {
     return promise;
   }
 
+  private async runBatched<T>(
+    tasks: Array<() => Promise<T>>,
+    concurrency = 4,
+  ): Promise<T[]> {
+    const results: T[] = new Array(tasks.length);
+    for (let i = 0; i < tasks.length; i += concurrency) {
+      const batch = tasks.slice(i, i + concurrency);
+      const batchResults = await Promise.all(batch.map((fn) => fn()));
+      for (let j = 0; j < batchResults.length; j++) {
+        results[i + j] = batchResults[j];
+      }
+    }
+    return results;
+  }
+
   async onApplicationBootstrap() {
     try {
       await this.reconcileMismatchedCustomers();
@@ -2042,198 +2057,216 @@ export class SuperAdminService implements OnApplicationBootstrap {
       workOrders,
       qcInspections,
       targets,
-    ] = (await Promise.all([
-      this.prisma.user
-        .findMany({
-          where: salesRole,
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            role: { select: { code: true, name: true } },
-          },
-          orderBy: { name: 'asc' },
-        })
-        .catch(() => []),
-      this.prisma.branch
-        .findMany({
-          where: { ...(isCompanyScoped ? { companyId } : {}), deletedAt: null },
-          select: { id: true, name: true },
-        })
-        .catch(() => []),
-      this.prisma.customer
-        .findMany({
-          where: { ...(isCompanyScoped ? { companyId } : {}), deletedAt: null },
-          select: { id: true, companyName: true },
-        })
-        .catch(() => []),
-      this.prisma.product
-        .findMany({
-          where: { ...(isCompanyScoped ? { companyId } : {}), isActive: true },
-          select: { id: true, name: true, category: true },
-        })
-        .catch(() => []),
-      this.prisma.salesOrder
-        .findMany({
-          where: orderWhere,
-          include: {
-            customer: true,
-            salesExecutive: { select: { id: true, name: true, email: true } },
-            items: { include: { product: true } },
-            invoices: {
-              include: { paymentAllocations: { include: { payment: true } } },
-            },
-            dispatches: true,
-          },
-        })
-        .catch(() => []),
-      this.prisma.salesOrder
-        .findMany({ where: priorOrderWhere, select: { totalAmount: true } })
-        .catch(() => []),
-      this.prisma.customerPayment
-        .findMany({
-          where: {
-            status: 'VERIFIED',
-            receivedAt: inRange,
-            ...(isCompanyScoped ? { customer: { companyId } } : {}),
-            ...(query?.salespersonId
-              ? { salesOrder: { salesExecutiveId: query.salespersonId } }
-              : {}),
-          },
-          include: { salesOrder: true },
-        })
-        .catch(() => []),
-      this.prisma.salesInvoice
-        .findMany({
-          where: {
-            createdAt: { lte: end },
-            ...(isCompanyScoped
-              ? { salesOrder: { customer: { companyId } } }
-              : {}),
-          },
-          include: {
-            salesOrder: { include: { customer: true, salesExecutive: true } },
-            paymentAllocations: { include: { payment: true } },
-          },
-        })
-        .catch(() => []),
-      this.prisma.lead
-        .findMany({
-          where: {
-            deletedAt: null,
-            ...(isCompanyScoped ? { companyId } : {}),
-            ...(query?.salespersonId
-              ? {
-                  OR: [
-                    { salesExecutiveId: query.salespersonId },
-                    { assignedToId: query.salespersonId },
-                    { createdById: query.salespersonId },
-                  ],
-                }
-              : {}),
-          },
-          select: {
-            id: true,
-            salesExecutiveId: true,
-            assignedToId: true,
-            createdById: true,
-            createdAt: true,
-            convertedAt: true,
-            source: true,
-          },
-        })
-        .catch(() => []),
-      this.prisma.quotation
-        .findMany({
-          where: {
-            ...(isCompanyScoped ? { companyId } : {}),
-            createdAt: inRange,
-            deletedAt: null,
-            ...(query?.salespersonId
-              ? {
-                  OR: [
-                    { salesExecutiveId: query.salespersonId },
-                    { createdById: query.salespersonId },
-                  ],
-                }
-              : {}),
-          },
-          select: {
-            id: true,
-            salesExecutiveId: true,
-            createdById: true,
-            salesOrder: { select: { id: true } },
-          },
-        })
-        .catch(() => []),
-      this.prisma.sampleRequest
-        .findMany({
-          where: {
-            ...(isCompanyScoped ? { companyId } : {}),
-            requestedDate: inRange,
-            deletedAt: null,
-            ...(query?.salespersonId
-              ? { salesExecutiveId: query.salespersonId }
-              : {}),
-          },
-          select: { id: true, status: true, deliveredAt: true },
-        })
-        .catch(() => []),
-      this.prisma.dispatch
-        .findMany({
-          where: {
-            createdAt: inRange,
-            ...(isCompanyScoped
-              ? { salesOrder: { customer: { companyId } } }
-              : {}),
-            ...(query?.salespersonId
-              ? { salesOrder: { salesExecutiveId: query.salespersonId } }
-              : {}),
-          },
-          include: { salesOrder: true },
-        })
-        .catch(() => []),
-      this.prisma.workOrder
-        .findMany({
-          where: {
-            createdAt: inRange,
-            ...(isCompanyScoped
-              ? { productionPlan: { salesOrder: { customer: { companyId } } } }
-              : {}),
-          },
-          include: {
-            productionPlan: { include: { salesOrder: true } },
-            qcInspections: true,
-            shiftEntries: true,
-            scrapEntries: true,
-          },
-        })
-        .catch(() => []),
-      this.prisma.qCInspection
-        .findMany({
-          where: {
-            createdAt: inRange,
-            ...(isCompanyScoped
-              ? {
-                  workOrder: {
-                    productionPlan: { salesOrder: { customer: { companyId } } },
-                  },
-                }
-              : {}),
-          },
-        })
-        .catch(() => []),
-      this.prisma.salesTarget
-        .findMany({
-          where: {
-            status: 'ACTIVE',
-            startDate: { lte: end },
-            endDate: { gte: start },
-            ...(isCompanyScoped ? { salesperson: { companyId } } : {}),
-          },
-        })
-        .catch(() => []),
-    ])) as any[];
+    ] = (await this.runBatched<any>(
+      [
+        () =>
+          this.prisma.user
+            .findMany({
+              where: salesRole,
+              select: {
+                id: true,
+                name: true,
+                email: true,
+                role: { select: { code: true, name: true } },
+              },
+              orderBy: { name: 'asc' },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.branch
+            .findMany({
+              where: { ...(isCompanyScoped ? { companyId } : {}), deletedAt: null },
+              select: { id: true, name: true },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.customer
+            .findMany({
+              where: { ...(isCompanyScoped ? { companyId } : {}), deletedAt: null },
+              select: { id: true, companyName: true },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.product
+            .findMany({
+              where: { ...(isCompanyScoped ? { companyId } : {}), isActive: true },
+              select: { id: true, name: true, category: true },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.salesOrder
+            .findMany({
+              where: orderWhere,
+              include: {
+                customer: true,
+                salesExecutive: { select: { id: true, name: true, email: true } },
+                items: { include: { product: true } },
+                invoices: {
+                  include: { paymentAllocations: { include: { payment: true } } },
+                },
+                dispatches: true,
+              },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.salesOrder
+            .findMany({ where: priorOrderWhere, select: { status: true, totalAmount: true } })
+            .catch(() => []),
+        () =>
+          this.prisma.customerPayment
+            .findMany({
+              where: {
+                status: 'VERIFIED',
+                receivedAt: inRange,
+                ...(isCompanyScoped ? { customer: { companyId } } : {}),
+                ...(query?.salespersonId
+                  ? { salesOrder: { salesExecutiveId: query.salespersonId } }
+                  : {}),
+              },
+              include: { salesOrder: true },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.salesInvoice
+            .findMany({
+              where: {
+                createdAt: { lte: end },
+                ...(isCompanyScoped
+                  ? { salesOrder: { customer: { companyId } } }
+                  : {}),
+              },
+              include: {
+                salesOrder: { include: { customer: true, salesExecutive: true } },
+                paymentAllocations: { include: { payment: true } },
+              },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.lead
+            .findMany({
+              where: {
+                deletedAt: null,
+                ...(isCompanyScoped ? { companyId } : {}),
+                ...(query?.salespersonId
+                  ? {
+                      OR: [
+                        { salesExecutiveId: query.salespersonId },
+                        { assignedToId: query.salespersonId },
+                        { createdById: query.salespersonId },
+                      ],
+                    }
+                  : {}),
+              },
+              select: {
+                id: true,
+                salesExecutiveId: true,
+                assignedToId: true,
+                createdById: true,
+                createdAt: true,
+                convertedAt: true,
+                source: true,
+              },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.quotation
+            .findMany({
+              where: {
+                ...(isCompanyScoped ? { companyId } : {}),
+                createdAt: inRange,
+                deletedAt: null,
+                ...(query?.salespersonId
+                  ? {
+                      OR: [
+                        { salesExecutiveId: query.salespersonId },
+                        { createdById: query.salespersonId },
+                      ],
+                    }
+                  : {}),
+              },
+              select: {
+                id: true,
+                salesExecutiveId: true,
+                createdById: true,
+                salesOrder: { select: { id: true } },
+              },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.sampleRequest
+            .findMany({
+              where: {
+                ...(isCompanyScoped ? { companyId } : {}),
+                requestedDate: inRange,
+                deletedAt: null,
+                ...(query?.salespersonId
+                  ? { salesExecutiveId: query.salespersonId }
+                  : {}),
+              },
+              select: { id: true, status: true, deliveredAt: true },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.dispatch
+            .findMany({
+              where: {
+                createdAt: inRange,
+                ...(isCompanyScoped
+                  ? { salesOrder: { customer: { companyId } } }
+                  : {}),
+                ...(query?.salespersonId
+                  ? { salesOrder: { salesExecutiveId: query.salespersonId } }
+                  : {}),
+              },
+              include: { salesOrder: true },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.workOrder
+            .findMany({
+              where: {
+                createdAt: inRange,
+                ...(isCompanyScoped
+                  ? { productionPlan: { salesOrder: { customer: { companyId } } } }
+                  : {}),
+              },
+              include: {
+                productionPlan: { include: { salesOrder: true } },
+                qcInspections: true,
+                shiftEntries: true,
+                scrapEntries: true,
+              },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.qCInspection
+            .findMany({
+              where: {
+                createdAt: inRange,
+                ...(isCompanyScoped
+                  ? {
+                      workOrder: {
+                        productionPlan: { salesOrder: { customer: { companyId } } },
+                      },
+                    }
+                  : {}),
+              },
+            })
+            .catch(() => []),
+        () =>
+          this.prisma.salesTarget
+            .findMany({
+              where: {
+                status: 'ACTIVE',
+                startDate: { lte: end },
+                endDate: { gte: start },
+                ...(isCompanyScoped ? { salesperson: { companyId } } : {}),
+              },
+            })
+            .catch(() => []),
+      ],
+      4,
+    )) as any[];
 
     const confirmedStatuses = new Set([
       'CONFIRMED',
@@ -4849,19 +4882,25 @@ export class SuperAdminService implements OnApplicationBootstrap {
   }
 
   async getCentralizedReports(query: any, companyId: string) {
-    const report = await this.prisma.$transaction(
-      db => loadCentralizedReport(db, query, companyId),
-      { isolationLevel: 'RepeatableRead', timeout: 60000 },
-    );
-    const result = { ...report, sections: reportSections(report, query?.department) };
-    return { ...result, registers: registerCatalog(query?.department), csv: centralizedCsv(result) };
+    const cacheKey = `centralized-reports:${companyId || 'all'}:${JSON.stringify(query || {})}`;
+    return this.cachedQuery(cacheKey, async () => {
+      const report = await this.prisma.$transaction(
+        db => loadCentralizedReport(db, query, companyId),
+        { isolationLevel: 'RepeatableRead', timeout: 60000 },
+      );
+      const result = { ...report, sections: reportSections(report, query?.department) };
+      return { ...result, registers: registerCatalog(query?.department), csv: centralizedCsv(result) };
+    });
   }
 
   async getBusinessRegister(query: any, companyId: string, exporting = false) {
-    return this.prisma.$transaction(async db => {
-      const report = await loadBusinessRegister(db, query, companyId, exporting);
-      return exporting ? { ...report, csv: registerCsv(report) } : report;
-    }, { isolationLevel: 'RepeatableRead', timeout: 60000 });
+    const cacheKey = `business-register:${companyId || 'all'}:${exporting ? 'csv' : 'json'}:${JSON.stringify(query || {})}`;
+    return this.cachedQuery(cacheKey, () =>
+      this.prisma.$transaction(async db => {
+        const report = await loadBusinessRegister(db, query, companyId, exporting);
+        return exporting ? { ...report, csv: registerCsv(report) } : report;
+      }, { isolationLevel: 'RepeatableRead', timeout: 60000 }),
+    );
   }
 
   async exportBusinessWorkbook(query: any, companyId: string) {

@@ -15,46 +15,39 @@ export class FinanceReportsService {
       : new Date(new Date().setMonth(new Date().getMonth() - 6));
     const to = dateTo ? new Date(dateTo) : new Date();
 
-    let payments: any[] = [];
-    let expenses: any[] = [];
-    let orders: any[] = [];
-
-    try {
-      payments = await this.prisma.customerPayment.findMany({
-        where: {
-          status: 'VERIFIED',
-          createdAt: { gte: from, lte: to },
-          ...(companyId && { customer: { companyId } }),
-        },
-      });
-    } catch {
-      payments = [];
-    }
-
-    try {
-      expenses = await this.prisma.expense.findMany({
-        where: {
-          status: 'APPROVED',
-          createdAt: { gte: from, lte: to },
-          ...(companyId && { companyId }),
-        },
-      });
-    } catch {
-      expenses = [];
-    }
-
-    try {
-      orders = await this.prisma.salesOrder.findMany({
-        where: {
-          deletedAt: null,
-          status: { in: ['CONFIRMED', 'COMPLETED', 'READY_FOR_DISPATCH'] },
-          createdAt: { gte: from, lte: to },
-          ...(companyId && { customer: { companyId } }),
-        },
-      });
-    } catch {
-      orders = [];
-    }
+    const [payments, expenses, orders]: [any[], any[], any[]] = await Promise.all([
+      this.prisma.customerPayment
+        .findMany({
+          where: {
+            status: 'VERIFIED',
+            createdAt: { gte: from, lte: to },
+            ...(companyId && { customer: { companyId } }),
+          },
+          select: { amount: true, createdAt: true },
+        })
+        .catch(() => [] as any[]),
+      this.prisma.expense
+        .findMany({
+          where: {
+            status: 'APPROVED',
+            createdAt: { gte: from, lte: to },
+            ...(companyId && { companyId }),
+          },
+          select: { amount: true, createdAt: true },
+        })
+        .catch(() => [] as any[]),
+      this.prisma.salesOrder
+        .findMany({
+          where: {
+            deletedAt: null,
+            status: { in: ['CONFIRMED', 'COMPLETED', 'READY_FOR_DISPATCH'] },
+            createdAt: { gte: from, lte: to },
+            ...(companyId && { customer: { companyId } }),
+          },
+          select: { totalAmount: true, createdAt: true },
+        })
+        .catch(() => [] as any[]),
+    ]);
 
     const totalRevenue: number =
       payments.reduce(
@@ -109,45 +102,38 @@ export class FinanceReportsService {
       : new Date(new Date().setMonth(new Date().getMonth() - 6));
     const to = dateTo ? new Date(dateTo) : new Date();
 
-    let payments: any[] = [];
-    let expenses: any[] = [];
-    let vendorPayments: any[] = [];
-
-    try {
-      payments = await this.prisma.customerPayment.findMany({
-        where: {
-          status: 'VERIFIED',
-          createdAt: { gte: from, lte: to },
-          ...(companyId && { customer: { companyId } }),
-        },
-      });
-    } catch {
-      payments = [];
-    }
-
-    try {
-      expenses = await this.prisma.expense.findMany({
-        where: {
-          status: 'APPROVED',
-          createdAt: { gte: from, lte: to },
-          ...(companyId && { companyId }),
-        },
-      });
-    } catch {
-      expenses = [];
-    }
-
-    try {
-      vendorPayments = await this.prisma.vendorPayment.findMany({
-        where: {
-          status: 'COMPLETED',
-          createdAt: { gte: from, lte: to },
-          ...(companyId && { companyId }),
-        },
-      });
-    } catch {
-      vendorPayments = [];
-    }
+    const [payments, expenses, vendorPayments]: [any[], any[], any[]] = await Promise.all([
+      this.prisma.customerPayment
+        .findMany({
+          where: {
+            status: 'VERIFIED',
+            createdAt: { gte: from, lte: to },
+            ...(companyId && { customer: { companyId } }),
+          },
+          select: { amount: true, createdAt: true },
+        })
+        .catch(() => [] as any[]),
+      this.prisma.expense
+        .findMany({
+          where: {
+            status: 'APPROVED',
+            createdAt: { gte: from, lte: to },
+            ...(companyId && { companyId }),
+          },
+          select: { amount: true, createdAt: true },
+        })
+        .catch(() => [] as any[]),
+      this.prisma.vendorPayment
+        .findMany({
+          where: {
+            status: 'COMPLETED',
+            createdAt: { gte: from, lte: to },
+            ...(companyId && { companyId }),
+          },
+          select: { paidAmount: true, createdAt: true },
+        })
+        .catch(() => [] as any[]),
+    ]);
 
     const totalIncoming: number = payments.reduce(
       (acc: number, p: any) => acc + Number(p.amount || 0),
