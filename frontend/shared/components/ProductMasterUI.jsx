@@ -460,11 +460,46 @@ export default function ProductMasterUI({ role, scope }) {
     if (!file) return;
 
     setImporting(true);
-    const fd = new FormData();
-    fd.append('file', file);
     try {
-      const res = await backendFetch('/api/backend/products/import', { method: 'POST', body: fd });
-      showToast(`Imported successfully. ${res?.inserted || 0} added, ${res?.updated || 0} updated.`);
+      const ext = file.name.split('.').pop()?.toLowerCase();
+      let res;
+      if (ext === 'xlsx' || ext === 'xls') {
+        const XLSX = await import('xlsx');
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const ws = wb.Sheets[wb.SheetNames[0]];
+        const rawRows = XLSX.utils.sheet_to_json(ws);
+        const rows = rawRows
+          .map((r) => {
+            const name = r.name ?? r.Name ?? r['Product Name'] ?? r.product_name;
+            if (!name) return null;
+            const gstRaw = r.gstRate ?? r.gst_rate ?? r.GST ?? r.gst;
+            return {
+              ...r,
+              name: String(name).trim(),
+              sku: String(r.sku ?? r.SKU ?? r.Code ?? r.code ?? r.product_code ?? `SKU-${Date.now()}`).trim(),
+              productType: r.productType ?? r.product_type ?? r.Type ?? r.type,
+              category: r.category ?? r.Family ?? r.family ?? r.product_family,
+              variantDetails: r.variantDetails ?? r.variant_details ?? r.Variant ?? r.variant,
+              unit: r.unit ?? r.Unit ?? r.uom ?? r.unit_of_measure,
+              brand: r.brand ?? r.Brand,
+              gstRate: gstRaw !== undefined && gstRaw !== '' ? Number(gstRaw) : undefined,
+              hsnCode: r.hsnCode ?? r.hsn_code ?? r.HSN ?? r.hsn ?? r.hsn_sac_code,
+              dispatchCategory: r.dispatchCategory ?? r.dispatch_category ?? r.Dispatch ?? r.dispatch,
+            };
+          })
+          .filter(Boolean);
+        res = await backendFetch('/api/backend/products/bulk', {
+          method: 'POST',
+          body: { items: rows },
+        });
+        showToast(`Imported successfully. ${res?.count || rows.length || 0} added, 0 updated.`);
+      } else {
+        const fd = new FormData();
+        fd.append('file', file);
+        res = await backendFetch('/api/backend/products/import', { method: 'POST', body: fd });
+        showToast(`Imported successfully. ${res?.inserted || 0} added, ${res?.updated || 0} updated.`);
+      }
       fetchProducts();
     } catch (err) {
       showToast(err.message || 'Failed to import products');

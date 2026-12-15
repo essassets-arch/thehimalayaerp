@@ -245,12 +245,12 @@ export class PayrollController {
   // EMPLOYEE PROFILE SELF-SERVICE ENDPOINTS
   // ==========================================
 
-  @Get(['payroll/me', 'hr/salary-slips/mine', 'profile/salary-slips'])
+  @Get(['payroll/me', 'hr/salary-slips/mine'])
   getOwnSalarySlips(@Req() req: any) {
     return this.service.getOwnSalarySlips(req.user);
   }
 
-  @Get(['payroll/me/:id/slip', 'payroll/me/:id', 'profile/salary-slips/:id'])
+  @Get(['payroll/me/:id/slip', 'payroll/me/:id', 'profile/salary-slips/:id', 'hr/salary-slips/own/:id'])
   getOwnSalarySlipDetail(@Param('id') id: string, @Req() req: any) {
     return this.service.getSalarySlipPdf(id, req.user);
   }
@@ -315,20 +315,20 @@ export class PayrollController {
   // SALARY STRUCTURE / CTC ENDPOINTS
   // ==========================================
 
-  @Get(['hr/salary-structures', 'salary-structures'])
+  @Get('salary-structures')
+  @Roles(...HR_AND_ADMIN_ROLES, ...FINANCE_AND_ADMIN_ROLES)
   listSalaryStructures(@Req() req: any) {
     return this.service.listSalaryStructures(req.user);
   }
 
-  @Get(['hr/salary-structures/:id', 'salary-structures/:id'])
+  @Get('salary-structures/:id')
+  @Roles(...HR_AND_ADMIN_ROLES, ...FINANCE_AND_ADMIN_ROLES)
   getSalaryStructure(@Param('id') id: string, @Req() req: any) {
     return this.service.getSalaryStructure(id, req.user);
   }
 
-  @Get([
-    'hr/salary-structures/employee/:employeeId',
-    'salary-structures/employee/:employeeId',
-  ])
+  @Get('salary-structures/employee/:employeeId')
+  @Roles(...HR_AND_ADMIN_ROLES, ...FINANCE_AND_ADMIN_ROLES)
   getEmployeeSalaryStructure(
     @Param('employeeId') employeeId: string,
     @Req() req: any,
@@ -336,12 +336,14 @@ export class PayrollController {
     return this.service.getEmployeeSalaryStructure(employeeId, req.user);
   }
 
-  @Post(['hr/salary-structures', 'salary-structures'])
+  @Post('salary-structures')
+  @Roles(...HR_AND_ADMIN_ROLES)
   createSalaryStructure(@Body() body: any, @Req() req: any) {
     return this.service.createSalaryStructure(body, req.user);
   }
 
-  @Put(['hr/salary-structures/:id', 'salary-structures/:id'])
+  @Put('salary-structures/:id')
+  @Roles(...HR_AND_ADMIN_ROLES)
   updateSalaryStructure(
     @Param('id') id: string,
     @Body() body: any,
@@ -350,7 +352,8 @@ export class PayrollController {
     return this.service.updateSalaryStructure(id, body, req.user);
   }
 
-  @Patch(['hr/salary-structures/:id', 'salary-structures/:id'])
+  @Patch('salary-structures/:id')
+  @Roles(...HR_AND_ADMIN_ROLES)
   patchSalaryStructure(
     @Param('id') id: string,
     @Body() body: any,
@@ -359,7 +362,8 @@ export class PayrollController {
     return this.service.updateSalaryStructure(id, body, req.user);
   }
 
-  @Delete(['hr/salary-structures/:id', 'salary-structures/:id'])
+  @Delete('salary-structures/:id')
+  @Roles(...HR_AND_ADMIN_ROLES)
   deleteSalaryStructure(@Param('id') id: string, @Req() req: any) {
     return this.service.deleteSalaryStructure(id, req.user);
   }

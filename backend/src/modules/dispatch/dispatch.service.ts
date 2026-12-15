@@ -2029,16 +2029,27 @@ export class DispatchService {
         ? new Date(dto.deliveredAt)
         : new Date();
       const cleanInvoice = dto.invoiceNumber?.trim();
+      const defaultDeliveredQty = dispatch.items.reduce(
+        (sum, item) => sum + Number(item.quantity),
+        0,
+      );
+      const deliveredQuantity =
+        dto.deliveredQuantity !== undefined && Number.isFinite(Number(dto.deliveredQuantity))
+          ? Number(dto.deliveredQuantity)
+          : defaultDeliveredQty;
+
       const updatedDispatch = await tx.dispatch.update({
-        where: { id },
+        where: { id: dispatch.id },
         data: {
           status: 'DELIVERED',
           version: { increment: 1 },
           deliveredAt: deliveredAtDate,
-          deliveredQuantity: dispatch.items.reduce(
-            (sum, item) => sum + Number(item.quantity),
-            0,
-          ), // Assume full delivery for now unless modified
+          deliveredQuantity,
+          ...(dto.shortQuantity !== undefined ? { shortQuantity: Number(dto.shortQuantity) } : {}),
+          ...(dto.damagedQuantity !== undefined ? { damagedQuantity: Number(dto.damagedQuantity) } : {}),
+          ...(dto.receiverDesignation !== undefined
+            ? { receiverDesignation: dto.receiverDesignation }
+            : {}),
           receivedBy: dto.receiverName,
           receiverPhone: dto.receiverPhone,
           deliveryRemarks: dto.deliveryRemarks,
@@ -2068,7 +2079,7 @@ export class DispatchService {
           .updateMany({
             where: {
               OR: [
-                { dispatchId: id },
+                { dispatchId: dispatch.id },
                 { salesOrderId: dispatch.salesOrderId },
               ],
             },
@@ -3396,5 +3407,347 @@ export class DispatchService {
     }
 
     return options?.limit ? orders.slice(0, options.limit) : orders;
+  }
+
+  /**
+   * Update draft fields on a dispatch note before final approval.
+   */
+  async updateDraft(id: string, dto: any = {}, userId?: string, role?: string) {
+    const dispatch = await this.getDispatch(id, userId, role);
+    if (!['DISPATCH_DRAFT', 'PENDING_DISPATCH'].includes(dispatch.status) && dispatch.isSubmitted) {
+      throw new BadRequestException(
+        `Cannot edit dispatch draft in status ${dispatch.status}.`,
+      );
+    }
+
+    const toOptionalNum = (v: unknown) => {
+      if (v === undefined || v === null || v === '') return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+
+    const data: Record<string, any> = {
+      version: { increment: 1 },
+    };
+    if (dto.totalWeight !== undefined) {
+      data.totalWeight = dto.totalWeight === '' || dto.totalWeight === null ? null : toOptionalNum(dto.totalWeight);
+    }
+    if (dto.packageCount !== undefined) {
+      const pkg = toOptionalNum(dto.packageCount);
+      if (pkg !== undefined) data.packageCount = Math.max(0, Math.round(pkg));
+    }
+    if (dto.freightAmount !== undefined) {
+      const freight = toOptionalNum(dto.freightAmount);
+      if (freight !== undefined) data.freightAmount = freight;
+    }
+    for (const key of [
+      'transporterName',
+      'vehicleNumber',
+      'vehicleType',
+      'driverName',
+      'driverPhone',
+      'driverLicence',
+      'lrNumber',
+      'deliveryAddress',
+      'specialInstructions',
+      'dispatchLocation',
+    ]) {
+      if (dto[key] !== undefined) {
+        data[key] = typeof dto[key] === 'string' ? dto[key].trim() : dto[key];
+      }
+    }
+
+    await this.prisma.dispatch.update({
+      where: { id: dispatch.id },
+      data,
+    });
+    this.invalidateDispatchCaches();
+    return this.getDispatch(dispatch.id, userId, role);
+  }
+
+  /**
+   * Execute an authoritative logistics dispatch workflow stage transition.
+   */
+  async executeWorkflowStage(
+    id: string,
+    stage: string,
+    body: any = {},
+    userId?: string,
+    role?: string,
+  ) {
+    const dispatch = await this.getDispatch(id, userId, role);
+    const now = new Date();
+    const cleanStage = String(stage || '').trim().toLowerCase();
+    const toOptionalNum = (v: unknown) => {
+      if (v === undefined || v === null || v === '') return undefined;
+      const n = Number(v);
+      return Number.isFinite(n) ? n : undefined;
+    };
+
+    let data: Record<string, any> = {
+      version: { increment: 1 },
+    };
+
+    switch (cleanStage) {
+      case 'submit': {
+        if (!['DISPATCH_DRAFT', 'PENDING_DISPATCH'].includes(dispatch.status)) {
+          throw new BadRequestException(
+            `Cannot submit dispatch from status ${dispatch.status}.`,
+          );
+        }
+        data = {
+          ...data,
+          status: 'DISPATCH_DRAFT',
+          isSubmitted: true,
+          rejectionRemarks: null,
+        };
+        break;
+      }
+
+      case 'approve': {
+        if (!['DISPATCH_DRAFT', 'PENDING_DISPATCH'].includes(dispatch.status)) {
+          throw new BadRequestException(
+            `Cannot approve dispatch from status ${dispatch.status}.`,
+          );
+        }
+        data = {
+          ...data,
+          status: 'DISPATCH_APPROVED',
+          isSubmitted: true,
+          approvedAt: now,
+          approvedById: userId || dispatch.approvedById || null,
+          rejectionRemarks: null,
+        };
+        break;
+      }
+
+      case 'reject': {
+        if (!['DISPATCH_DRAFT', 'PENDING_DISPATCH', 'DISPATCH_APPROVED'].includes(dispatch.status)) {
+          throw new BadRequestException(
+            `Cannot return/reject dispatch from status ${dispatch.status}.`,
+          );
+        }
+        data = {
+          ...data,
+          status: 'DISPATCH_DRAFT',
+          isSubmitted: false,
+          rejectionRemarks: String(body?.remarks || 'Returned for correction').trim(),
+        };
+        break;
+      }
+
+      case 'mark-ready': {
+        const pkg = toOptionalNum(body?.packageCount);
+        const wt = toOptionalNum(body?.totalWeight);
+        data = {
+          ...data,
+          status: 'READY_FOR_PICKUP',
+          readyAt: now,
+          readyById: userId || dispatch.readyById || null,
+          ...(body?.dispatchLocation !== undefined
+            ? { dispatchLocation: String(body.dispatchLocation || '').trim() || null }
+            : {}),
+          ...(pkg !== undefined ? { packageCount: Math.max(0, Math.round(pkg)) } : {}),
+          ...(wt !== undefined ? { totalWeight: wt } : {}),
+          ...(body?.checklist !== undefined
+            ? { documentChecklist: body.checklist }
+            : {}),
+        };
+        break;
+      }
+
+      case 'assign-vehicle': {
+        const transporter = String(body?.transporterName ?? '').trim();
+        const vehicleNo = String(body?.vehicleNumber ?? '').trim();
+        const isReset = body?.transporterName !== undefined && transporter === '';
+        if (isReset) {
+          data = {
+            ...data,
+            status: 'READY_FOR_PICKUP',
+            transporterName: null,
+          };
+        } else {
+          const freight = toOptionalNum(body?.freightAmount);
+          data = {
+            ...data,
+            status: 'VEHICLE_ASSIGNED',
+            transporterName: transporter || dispatch.transporterName,
+            ...(body?.vehicleNumber !== undefined ? { vehicleNumber: vehicleNo || null } : {}),
+            ...(body?.vehicleType !== undefined ? { vehicleType: body.vehicleType || null } : {}),
+            ...(body?.driverName !== undefined ? { driverName: body.driverName || null } : {}),
+            ...(body?.driverPhone !== undefined ? { driverPhone: body.driverPhone || null } : {}),
+            ...(body?.driverLicence !== undefined ? { driverLicence: body.driverLicence || null } : {}),
+            ...(body?.lrNumber !== undefined ? { lrNumber: body.lrNumber || null } : {}),
+            ...(freight !== undefined ? { freightAmount: freight } : {}),
+          };
+        }
+        break;
+      }
+
+      case 'start-loading': {
+        data = {
+          ...data,
+          status: 'LOADING_IN_PROGRESS',
+          loadingStartedAt: now,
+          loadingCompletedAt: null,
+          ...(body?.loadingSupervisor !== undefined
+            ? { loadingSupervisor: String(body.loadingSupervisor || '').trim() || null }
+            : {}),
+        };
+        break;
+      }
+
+      case 'complete-loading': {
+        const loadedQty = toOptionalNum(body?.loadedQuantity);
+        data = {
+          ...data,
+          status: 'LOADING_IN_PROGRESS',
+          loadingCompletedAt: now,
+          ...(body?.sealNumber !== undefined
+            ? { sealNumber: String(body.sealNumber || '').trim() || null }
+            : {}),
+          ...(loadedQty !== undefined ? { loadedQuantity: loadedQty } : {}),
+          ...(body?.remarks !== undefined
+            ? { loadingRemarks: String(body.remarks || '').trim() || null }
+            : {}),
+        };
+        break;
+      }
+
+      case 'gate-out':
+      case 'dispatch': {
+        data = {
+          ...data,
+          status: 'IN_TRANSIT',
+          gateOutAt: dispatch.gateOutAt || now,
+          dispatchedAt: dispatch.dispatchedAt || now,
+          dispatchedById: userId || dispatch.dispatchedById || null,
+          ...(body?.gatePassNumber !== undefined
+            ? { gatePassNumber: String(body.gatePassNumber || '').trim() || null }
+            : {}),
+          ...(body?.gateSecurityConfirmed !== undefined
+            ? { gateSecurityConfirmed: Boolean(body.gateSecurityConfirmed) }
+            : {}),
+          ...(body?.remarks !== undefined
+            ? { transitRemarks: String(body.remarks || '').trim() || dispatch.transitRemarks }
+            : {}),
+        };
+        break;
+      }
+
+      case 'transit-update': {
+        const prevLogs = Array.isArray(dispatch.transitLogs) ? dispatch.transitLogs : [];
+        const newLog = {
+          timestamp: now.toISOString(),
+          location: String(body?.currentLocation || '').trim(),
+          condition: String(body?.transitCondition || dispatch.transitCondition || 'ON_SCHEDULE').trim(),
+          remarks: String(body?.remarks || '').trim(),
+          updatedById: userId || null,
+        };
+        data = {
+          ...data,
+          status: 'IN_TRANSIT',
+          lastLocationUpdateAt: now,
+          ...(body?.currentLocation !== undefined
+            ? { currentLocation: String(body.currentLocation || '').trim() || null }
+            : {}),
+          ...(body?.transitCondition !== undefined
+            ? { transitCondition: String(body.transitCondition || '').trim() || null }
+            : {}),
+          ...(body?.remarks !== undefined
+            ? { transitRemarks: String(body.remarks || '').trim() || null }
+            : {}),
+          transitLogs: [...prevLogs, newLog],
+        };
+        break;
+      }
+
+      case 'out-for-delivery': {
+        data = {
+          ...data,
+          status: 'OUT_FOR_DELIVERY',
+          outForDeliveryAt: now,
+          ...(body?.deliveryContactPerson !== undefined
+            ? { deliveryContactPerson: String(body.deliveryContactPerson || '').trim() || null }
+            : {}),
+          ...(body?.deliveryContactPhone !== undefined
+            ? { deliveryContactPhone: String(body.deliveryContactPhone || '').trim() || null }
+            : {}),
+        };
+        break;
+      }
+
+      case 'upload-pod': {
+        const url = String(body?.podUrl || body?.podImageUrl || '').trim();
+        if (!url) {
+          throw new BadRequestException('POD URL or document link is required.');
+        }
+        data = {
+          ...data,
+          status: 'POD_RECEIVED',
+          podUrl: url,
+          podReceivedAt: now,
+          podStatus: 'PENDING',
+        };
+        break;
+      }
+
+      case 'pod-action': {
+        const act = String(body?.action || '').trim().toUpperCase();
+        if (act === 'REJECT') {
+          data = {
+            ...data,
+            status: 'DELIVERED',
+            podStatus: 'REJECTED',
+            ...(body?.remarks !== undefined
+              ? { deliveryRemarks: String(body.remarks || '').trim() }
+              : {}),
+          };
+        } else {
+          data = {
+            ...data,
+            status: 'POD_RECEIVED',
+            podStatus: 'APPROVED',
+            podApprovedAt: now,
+            podApprovedById: userId || null,
+          };
+        }
+        break;
+      }
+
+      case 'close': {
+        if (!['POD_RECEIVED', 'DELIVERED', 'DISPATCH_CLOSED'].includes(dispatch.status)) {
+          throw new BadRequestException(
+            `Cannot close dispatch from status ${dispatch.status}.`,
+          );
+        }
+        const transitHours = dispatch.dispatchedAt
+          ? Math.max(
+              0,
+              Math.round((now.getTime() - new Date(dispatch.dispatchedAt).getTime()) / (1000 * 60 * 60)),
+            )
+          : dispatch.transitDuration;
+        data = {
+          ...data,
+          status: 'DISPATCH_CLOSED',
+          closedAt: dispatch.closedAt || now,
+          closedById: userId || dispatch.closedById || null,
+          ...(transitHours !== undefined && transitHours !== null
+            ? { transitDuration: transitHours }
+            : {}),
+        };
+        break;
+      }
+
+      default:
+        throw new BadRequestException(`Unsupported dispatch workflow stage '${stage}'.`);
+    }
+
+    await this.prisma.dispatch.update({
+      where: { id: dispatch.id },
+      data,
+    });
+    this.invalidateDispatchCaches();
+    return this.getDispatch(dispatch.id, userId, role);
   }
 }

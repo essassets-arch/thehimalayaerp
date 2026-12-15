@@ -197,19 +197,20 @@ export const productionService = {
 
     const updatedQCHistory = [...(workOrder.qcHistory || []), newInspection];
 
-    // Create the inspection record in QC table
-    const payload = {
-      work_order_id: woDbId,
-      overall_result: isApproved ? 'Pass' : 'Fail',
-      defects: qcResults.defects || [],
-      dimension_result: qcResults.dimension || 'Pass',
-      weight_result: qcResults.weight || 'Pass',
-      strength_result: qcResults.strength || 'Pass',
-      surface_result: qcResults.surface || 'Pass',
-      packaging_result: qcResults.packaging || 'Pass'
-    };
+    const endpoint = isApproved
+      ? `/production/${woDbId}/qc-pass`
+      : `/production/${woDbId}/qc-fail`;
+    const body = isApproved
+      ? {
+          approvedQuantity: Number(qcResults.approvedQuantity ?? workOrder.quantity ?? 1),
+          remarks: qcResults.remarks || 'Quality control check passed.',
+        }
+      : {
+          failureReason: (qcResults.defects || []).join(', ') || qcResults.failureReason || 'Quality check failed',
+          remarks: qcResults.remarks || 'Quality control check failed.',
+        };
 
-    const res = await apiClient.post('/production/qc', payload);
+    const res = await apiClient.post(endpoint, body);
 
     // Trigger state-machine transition when possible. If the work order is already in a later QC state,
     // record the inspection and continue without blocking the user.
@@ -234,10 +235,8 @@ export const productionService = {
     return { success: true, qcId: res.qcId };
   },
 
-  getQCInspections: async (filters = {}) => {
-    const queryParams = new URLSearchParams(filters).toString();
-    const suffix = queryParams ? `?${queryParams}` : '';
-    const res = await apiClient.get(`/production/qc${suffix}`);
+  getQCInspections: async () => {
+    const res = await apiClient.get('/production/qc-history');
     return res.data || res;
   },
 

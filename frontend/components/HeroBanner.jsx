@@ -345,19 +345,6 @@ export default function HeroBanner({
       } catch(e) {}
       return updated;
     });
-
-    const timeStr = entry.type === 'PUNCH_IN' ? entry.punchInTime : entry.punchOutTime;
-    apiClient.post('/attendance/punches', {
-      empId: entry.empId,
-      empName: entry.empName,
-      type: entry.type,
-      time: timeStr,
-      date: entry.date,
-      location: entry.location,
-      coords: entry.coords,
-      selfieUrl: entry.selfieUrl,
-      isRealPunch: true
-    }).catch(e => console.error('Error saving punch to DB via API:', e));
   };
 
   const [liveClock, setLiveClock] = useState('');

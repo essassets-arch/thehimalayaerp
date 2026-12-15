@@ -1585,11 +1585,16 @@ export class SuperAdminService implements OnApplicationBootstrap {
 
   async getRoles() {
     const list = await this.prisma.role.findMany({
+      where: { deletedAt: null },
       include: {
         _count: {
           select: { users: true },
         },
+        rolePermissions: {
+          include: { permission: true },
+        },
       },
+      orderBy: { name: 'asc' },
     });
     return list.map((r) => ({
       id: r.id,
@@ -1597,10 +1602,272 @@ export class SuperAdminService implements OnApplicationBootstrap {
       name: r.name,
       code: r.code,
       assignedUsersCount: r._count.users,
+      permissions: r.rolePermissions.map((rp) => rp.permission.code),
       isSystemType: true,
       isActive: true,
       createdAt: r.createdAt,
     }));
+  }
+
+  async createRole(dto: any, actorUserId?: string) {
+    const name = String(dto?.name || '').trim();
+    if (!name) {
+      throw new BadRequestException('Role name is required.');
+    }
+    const rawCode = String(dto?.code || name)
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    if (!rawCode) {
+      throw new BadRequestException('Role code could not be derived from name.');
+    }
+
+    const existing = await this.prisma.role.findUnique({ where: { code: rawCode } });
+    if (existing && !existing.deletedAt) {
+      throw new BadRequestException(`Role with code '${rawCode}' already exists.`);
+    }
+
+    const { randomUUID } = await import('crypto');
+    const created = existing
+      ? await this.prisma.role.update({
+          where: { id: existing.id },
+          data: {
+            name,
+            deletedAt: null,
+            updatedById: actorUserId || null,
+            version: { increment: 1 },
+          },
+        })
+      : await this.prisma.role.create({
+          data: {
+            publicId: `ROLE-${rawCode}-${randomUUID().slice(0, 6).toUpperCase()}`,
+            name,
+            code: rawCode,
+            createdById: actorUserId || null,
+          },
+        });
+
+    if (Array.isArray(dto?.permissionCodes) && dto.permissionCodes.length > 0) {
+      const perms = await this.prisma.permission.findMany({
+        where: { code: { in: dto.permissionCodes }, deletedAt: null },
+      });
+      if (perms.length > 0) {
+        await this.prisma.rolePermission.createMany({
+          data: perms.map((p) => ({ roleId: created.id, permissionId: p.id })),
+          skipDuplicates: true,
+        });
+      }
+    }
+
+    return created;
+  }
+
+  async updateRole(id: string, dto: any, actorUserId?: string) {
+    const existing = await this.prisma.role.findFirst({
+      where: { id, deletedAt: null },
+    });
+    if (!existing) {
+      throw new BadRequestException('Role not found.');
+    }
+
+    const data: Record<string, any> = {
+      updatedById: actorUserId || existing.updatedById,
+      version: { increment: 1 },
+    };
+    if (dto?.name && String(dto.name).trim()) {
+      data.name = String(dto.name).trim();
+    }
+    if (dto?.code && String(dto.code).trim()) {
+      data.code = String(dto.code)
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9]+/g, '_');
+    }
+
+    const updated = await this.prisma.role.update({
+      where: { id: existing.id },
+      data,
+    });
+
+    if (Array.isArray(dto?.permissionCodes)) {
+      const perms = await this.prisma.permission.findMany({
+        where: { code: { in: dto.permissionCodes }, deletedAt: null },
+      });
+      await this.prisma.$transaction(async (tx) => {
+        await tx.rolePermission.deleteMany({ where: { roleId: existing.id } });
+        if (perms.length > 0) {
+          await tx.rolePermission.createMany({
+            data: perms.map((p) => ({ roleId: existing.id, permissionId: p.id })),
+            skipDuplicates: true,
+          });
+        }
+      });
+    }
+
+    return updated;
+  }
+
+  async deleteRole(id: string, actorUserId?: string) {
+    const role = await this.prisma.role.findFirst({
+      where: { id, deletedAt: null },
+      include: { _count: { select: { users: true } } },
+    });
+    if (!role) {
+      throw new BadRequestException('Role not found.');
+    }
+    if (role._count.users > 0) {
+      throw new BadRequestException(
+        `Cannot delete role '${role.name}': ${role._count.users} users are still assigned to it.`,
+      );
+    }
+
+    await this.prisma.role.update({
+      where: { id: role.id },
+      data: {
+        deletedAt: new Date(),
+        updatedById: actorUserId || null,
+        version: { increment: 1 },
+      },
+    });
+    return { success: true };
+  }
+
+  async getWorkspaces(companyId?: string) {
+    const locations = await this.prisma.workLocation.findMany({
+      where: {
+        isActive: true,
+        ...(companyId ? { companyId } : {}),
+      },
+      orderBy: { name: 'asc' },
+    });
+    return { success: true, data: locations };
+  }
+
+  private readonly defaultPortalModules = [
+    'admin',
+    'dispatch',
+    'finance',
+    'finance-executive',
+    'hr',
+    'notifications',
+    'plant-head',
+    'production',
+    'purchase',
+    'qc',
+    'sales',
+    'sales-admin',
+    'store',
+  ];
+
+  async getModules(companyId?: string) {
+    const targetCompany = String(companyId || 'global');
+    const latest = await this.prisma.auditLog.findFirst({
+      where: {
+        entityType: 'PORTAL_MODULE_CONFIG',
+        entityId: targetCompany,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const savedMap =
+      latest?.after && typeof latest.after === 'object'
+        ? (latest.after as Record<string, boolean>)
+        : {};
+
+    const list = this.defaultPortalModules.map((key) => {
+      const enabled = savedMap[key] !== undefined ? Boolean(savedMap[key]) : true;
+      return {
+        id: key,
+        module_name: key,
+        is_enabled: enabled ? 1 : 0,
+      };
+    });
+
+    return { success: true, data: list };
+  }
+
+  async toggleModule(
+    moduleId: string,
+    companyId?: string,
+    actorUserId?: string,
+  ) {
+    const key = String(moduleId || '').trim().toLowerCase();
+    if (!key) {
+      throw new BadRequestException('module_id is required.');
+    }
+    const targetCompany = String(companyId || 'global');
+    const currentRes = await this.getModules(targetCompany);
+    const nextState: Record<string, boolean> = {};
+    for (const m of currentRes.data) {
+      nextState[m.module_name] = Boolean(m.is_enabled);
+    }
+    nextState[key] = !(nextState[key] ?? true);
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId: actorUserId || null,
+        companyId: companyId && companyId !== '1' ? companyId : null,
+        action: nextState[key] ? 'MODULE_ENABLED' : 'MODULE_DISABLED',
+        entityType: 'PORTAL_MODULE_CONFIG',
+        entityId: targetCompany,
+        after: nextState,
+      },
+    });
+
+    return this.getModules(targetCompany);
+  }
+
+  async getSettings(companyId?: string) {
+    const targetCompany = String(companyId || 'global');
+    const latest = await this.prisma.auditLog.findFirst({
+      where: {
+        entityType: 'PORTAL_SYSTEM_SETTINGS',
+        entityId: targetCompany,
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    const settings =
+      latest?.after && typeof latest.after === 'object'
+        ? latest.after
+        : {};
+    return { success: true, data: settings };
+  }
+
+  async updateSettings(
+    body: { settings?: Array<{ setting_key: string; setting_value: any }> | Record<string, any> },
+    companyId?: string,
+    actorUserId?: string,
+  ) {
+    const targetCompany = String(companyId || 'global');
+    const existing = await this.getSettings(targetCompany);
+    const nextSettings: Record<string, any> = {
+      ...(existing.data as Record<string, any>),
+    };
+
+    if (Array.isArray(body?.settings)) {
+      for (const entry of body.settings) {
+        if (entry?.setting_key) {
+          nextSettings[String(entry.setting_key)] = entry.setting_value;
+        }
+      }
+    } else if (body?.settings && typeof body.settings === 'object') {
+      Object.assign(nextSettings, body.settings);
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorUserId: actorUserId || null,
+        companyId: companyId && companyId !== '1' ? companyId : null,
+        action: 'SYSTEM_SETTINGS_UPDATED',
+        entityType: 'PORTAL_SYSTEM_SETTINGS',
+        entityId: targetCompany,
+        before: existing.data,
+        after: nextSettings,
+      },
+    });
+
+    return { success: true, data: nextSettings };
   }
 
   async getEmployees() {

@@ -38,7 +38,7 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const body = await request.json();
   return forwardBackendRequest({
     token: extractToken(request),
-    path: `/leads/${safeId}/reminder`,
+    path: `/leads/${safeId}/reminders`,
     method: 'POST',
     body,
     idempotencyKey: idempotencyKey!,

@@ -1,6 +1,6 @@
 import { PermissionsGuard } from '../../common/guards/permissions.guard';
 import { JwtAuthGuard } from '../../common/guards/jwt-auth.guard';
-import { UseGuards, Controller, Get, Query } from '@nestjs/common';
+import { UseGuards, Controller, Get, Param, Query, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { Roles } from '../../common/decorators/roles.decorator';
@@ -63,5 +63,38 @@ export class AuditController {
     ]);
 
     return { data, meta: { page: Number(page), limit: take, total } };
+  }
+
+  @Get('audit-logs/:id')
+  @Roles(
+    'SUPER_ADMIN',
+    'SUPERADMIN',
+    'ADMIN',
+    'FINANCE',
+    'FINANCE_MANAGER',
+    'FINANCE_EXECUTIVE',
+    'STORE_MANAGER',
+    'STORE_EXECUTIVE',
+    'PLANT_HEAD',
+  )
+  @RequirePermissions('procurement.audit.read')
+  async getOne(@Param('id') id: string) {
+    const entry = await this.prisma.auditLog.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        action: true,
+        entityType: true,
+        entityId: true,
+        actorUserId: true,
+        companyId: true,
+        requestId: true,
+        createdAt: true,
+        before: true,
+        after: true,
+      },
+    });
+    if (!entry) throw new NotFoundException('Audit log entry not found.');
+    return entry;
   }
 }

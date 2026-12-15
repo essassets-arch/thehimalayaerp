@@ -6,6 +6,7 @@ import {
   Post,
   Body,
   Patch,
+  Put,
   Param,
   Headers,
   Request,
@@ -388,6 +389,7 @@ export class SamplesController {
 
   @RequirePermissions('admin.samples.update', 'logistics.dispatches.read')
   @Patch(':id')
+  @Put(':id')
   async update(
     @Param('id') id: string,
     @Body() updateSampleDto: UpdateSampleDto,

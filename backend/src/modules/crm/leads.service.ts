@@ -1,4 +1,9 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+  ConflictException,
+} from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service';
 import {
   getSalesScope,
@@ -791,5 +796,178 @@ export class LeadsService {
         lead: updatedLead,
       };
     });
+  }
+
+  async assignCustomer(
+    id: string,
+    dto: { customerId: string; expectedVersion?: number },
+    userId: string,
+    companyId?: string,
+    role?: string,
+  ) {
+    const customerId = String(dto?.customerId || '').trim();
+    if (!customerId) {
+      throw new BadRequestException('customerId is required');
+    }
+
+    const lead = await this.getLead(id, companyId, userId, role);
+    if (
+      dto?.expectedVersion !== undefined &&
+      lead.version !== Number(dto.expectedVersion)
+    ) {
+      throw new ConflictException(
+        `Lead has been modified by another user (expected version ${dto.expectedVersion}, actual ${lead.version}).`,
+      );
+    }
+
+    const customer = await this.prisma.customer.findFirst({
+      where: {
+        id: customerId,
+        deletedAt: null,
+        ...(lead.companyId ? { companyId: lead.companyId } : companyId ? { companyId } : {}),
+      },
+      select: { id: true },
+    });
+    if (!customer) {
+      throw new NotFoundException('Customer not found or belongs to a different company');
+    }
+
+    return this.prisma.lead.update({
+      where: { id: lead.id },
+      data: {
+        customerId: customer.id,
+        updatedById: userId,
+        version: { increment: 1 },
+      },
+      include: {
+        workflowState: true,
+        salesExecutive: { select: { id: true, name: true, email: true } },
+      },
+    });
+  }
+
+  async unassignCustomer(
+    id: string,
+    dto: { expectedVersion?: number; reason?: string },
+    userId: string,
+    companyId?: string,
+    role?: string,
+  ) {
+    const lead = await this.getLead(id, companyId, userId, role);
+    if (
+      dto?.expectedVersion !== undefined &&
+      lead.version !== Number(dto.expectedVersion)
+    ) {
+      throw new ConflictException(
+        `Lead has been modified by another user (expected version ${dto.expectedVersion}, actual ${lead.version}).`,
+      );
+    }
+
+    return this.prisma.lead.update({
+      where: { id: lead.id },
+      data: {
+        customerId: null,
+        updatedById: userId,
+        version: { increment: 1 },
+      },
+      include: {
+        workflowState: true,
+        salesExecutive: { select: { id: true, name: true, email: true } },
+      },
+    });
+  }
+
+  async clearReminder(
+    id: string,
+    dto: { expectedVersion?: number },
+    userId: string,
+    companyId?: string,
+    role?: string,
+  ) {
+    const lead = await this.getLead(id, companyId, userId, role);
+    if (
+      dto?.expectedVersion !== undefined &&
+      lead.version !== Number(dto.expectedVersion)
+    ) {
+      throw new ConflictException(
+        `Lead has been modified by another user (expected version ${dto.expectedVersion}, actual ${lead.version}).`,
+      );
+    }
+
+    return this.prisma.lead.update({
+      where: { id: lead.id },
+      data: {
+        nextReminder: null,
+        updatedById: userId,
+        version: { increment: 1 },
+      },
+      include: {
+        workflowState: true,
+        salesExecutive: { select: { id: true, name: true, email: true } },
+      },
+    });
+  }
+
+  async checkDuplicates(
+    input: {
+      companyId?: string;
+      email?: string;
+      phone?: string;
+      companyName?: string;
+      gstNumber?: string;
+      excludeId?: string;
+    },
+    userId?: string,
+    role?: string,
+  ) {
+    const orFilters: any[] = [];
+    const email = String(input?.email || '').trim();
+    const phoneDigits = String(input?.phone || '').replace(/\D/g, '');
+    const companyName = String(input?.companyName || '').trim();
+    const gstNumber = String(input?.gstNumber || '').trim();
+
+    if (email) {
+      orFilters.push({ email: { equals: email, mode: 'insensitive' } });
+    }
+    if (phoneDigits.length >= 6) {
+      orFilters.push({ phone: { contains: phoneDigits.slice(-10) } });
+    }
+    if (companyName.length >= 3) {
+      orFilters.push({ companyName: { contains: companyName, mode: 'insensitive' } });
+    }
+    if (gstNumber.length >= 5) {
+      orFilters.push({ gstNumber: { equals: gstNumber, mode: 'insensitive' } });
+    }
+
+    if (orFilters.length === 0) {
+      return { duplicates: [], hasDuplicates: false };
+    }
+
+    const scope = getSalesScope(userId, role, 'Lead');
+    const duplicates = await this.prisma.lead.findMany({
+      where: {
+        deletedAt: null,
+        ...(input?.companyId ? { companyId: input.companyId } : {}),
+        ...(input?.excludeId ? { id: { not: input.excludeId } } : {}),
+        ...(scope && Object.keys(scope).length > 0 ? scope : {}),
+        OR: orFilters,
+      },
+      select: {
+        id: true,
+        leadNumber: true,
+        companyName: true,
+        contactPerson: true,
+        email: true,
+        phone: true,
+        gstNumber: true,
+        createdAt: true,
+      },
+      take: 15,
+    });
+
+    return {
+      duplicates,
+      hasDuplicates: duplicates.length > 0,
+    };
   }
 }

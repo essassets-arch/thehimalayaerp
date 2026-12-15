@@ -4093,7 +4093,7 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
                         const newSell = Number(formValues[1]);
                         const newTax = Number(formValues[2]);
 
-                        await apiClient.patch(`/backend/products/${row.id}`, {
+                        await apiClient.patch(`/products/${row.id}`, {
                           unitPrice: newSell
                         });
 
@@ -4173,7 +4173,7 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
                           const diff = qty - (row.stock || 0);
                           if (diff !== 0) {
                             const warehouseId = state.warehouses?.[0]?.id || 'wh-1';
-                            await apiClient.post('/backend/inventory/transactions', {
+                            await apiClient.post('/inventory/transactions', {
                               productId: row.id,
                               warehouseId,
                               type: diff > 0 ? 'IN' : 'OUT',
@@ -4187,7 +4187,7 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
                         }
                       } else {
                         try {
-                          await apiClient.patch(`/backend/inventory/items/${row.id}`, { balance: qty });
+                          await apiClient.patch(`/inventory/items/${row.id}`, { balance: qty });
                           dispatch({
                             type: 'UPDATE_RAW_INVENTORY',
                             payload: { id: row.id, quantity: qty, stock: qty }

@@ -108,6 +108,14 @@ export class UpdateSalesOrderDto {
   remarks?: string;
 
   @IsOptional()
+  @IsString()
+  customerPurchaseOrderFileUrl?: string | null;
+
+  @IsOptional()
+  @IsString()
+  nextReminder?: string | null;
+
+  @IsOptional()
   @IsArray()
   @ValidateNested({ each: true })
   @Type(() => UpdateSalesOrderItemDto)

@@ -43,6 +43,40 @@ export class LeadsController {
   }
 
   @RequirePermissions('sales.leads.read')
+  @Get('check-duplicates')
+  async checkDuplicatesQuery(@Query() query: any, @Req() req: any) {
+    return this.leadsService.checkDuplicates(
+      {
+        companyId: resolveTenantId(req),
+        email: query?.email,
+        phone: query?.phone,
+        companyName: query?.companyName,
+        gstNumber: query?.gstNumber,
+        excludeId: query?.excludeId,
+      },
+      req.user?.sub || req.user?.id,
+      req.user?.role,
+    );
+  }
+
+  @RequirePermissions('sales.leads.read')
+  @Post('check-duplicates')
+  async checkDuplicatesBody(@Body() dto: any, @Req() req: any) {
+    return this.leadsService.checkDuplicates(
+      {
+        companyId: resolveTenantId(req),
+        email: dto?.email,
+        phone: dto?.phone,
+        companyName: dto?.companyName,
+        gstNumber: dto?.gstNumber,
+        excludeId: dto?.excludeId,
+      },
+      req.user?.sub || req.user?.id,
+      req.user?.role,
+    );
+  }
+
+  @RequirePermissions('sales.leads.read')
   @Get(':id')
   // @RequirePermissions('sales.leads.read')
   async getLead(@Param('id') id: string, @Req() req: any) {
@@ -206,6 +240,54 @@ export class LeadsController {
     return this.leadsService.restoreLead(
       id,
       req.user?.sub || 'SYSTEM',
+      resolveTenantId(req),
+      req.user?.role,
+    );
+  }
+
+  @Post(':id/assign-customer')
+  @RequirePermissions('sales.leads.update')
+  async assignCustomer(
+    @Param('id') id: string,
+    @Body() dto: { customerId: string; expectedVersion?: number },
+    @Req() req: any,
+  ) {
+    return this.leadsService.assignCustomer(
+      id,
+      dto,
+      req.user?.sub || req.user?.id || 'SYSTEM',
+      resolveTenantId(req),
+      req.user?.role,
+    );
+  }
+
+  @Post(':id/unassign-customer')
+  @RequirePermissions('sales.leads.update')
+  async unassignCustomer(
+    @Param('id') id: string,
+    @Body() dto: { expectedVersion?: number; reason?: string },
+    @Req() req: any,
+  ) {
+    return this.leadsService.unassignCustomer(
+      id,
+      dto,
+      req.user?.sub || req.user?.id || 'SYSTEM',
+      resolveTenantId(req),
+      req.user?.role,
+    );
+  }
+
+  @Post(':id/reminder/clear')
+  @RequirePermissions('sales.leads.update')
+  async clearReminder(
+    @Param('id') id: string,
+    @Body() dto: { expectedVersion?: number },
+    @Req() req: any,
+  ) {
+    return this.leadsService.clearReminder(
+      id,
+      dto,
+      req.user?.sub || req.user?.id || 'SYSTEM',
       resolveTenantId(req),
       req.user?.role,
     );

@@ -13,7 +13,11 @@ import {
   Param,
   Query,
   ForbiddenException,
+  UseInterceptors,
+  UploadedFile,
+  BadRequestException,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ProductsService } from './products.service';
 import { CreateProductDto } from './dto/create-product.dto';
 import { UpdateProductDto } from './dto/update-product.dto';
@@ -154,6 +158,93 @@ export class ProductsController {
   @Post('bulk')
   bulkCreate(@CurrentUser() user: any, @Body() body: { items: any[] }) {
     return this.productsService.bulkCreate(user.companyId, body.items);
+  }
+
+  @RequirePermissions(
+    'admin.products.create',
+    'products.create',
+  )
+  @Post('import')
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 10 * 1024 * 1024 },
+    }),
+  )
+  async importProducts(
+    @CurrentUser() user: any,
+    @UploadedFile() file: any,
+    @Body() body?: { items?: any[] },
+  ) {
+    if (Array.isArray(body?.items) && body.items.length > 0) {
+      const res = await this.productsService.bulkCreate(user.companyId, body.items);
+      return { success: true, inserted: res.count || 0, updated: 0 };
+    }
+    if (!file?.buffer) {
+      throw new BadRequestException('CSV file or items array is required.');
+    }
+    const text = file.buffer.toString('utf8').replace(/^\uFEFF/, '');
+    const lines = text.split(/\r?\n/).filter((l: string) => l.trim().length > 0);
+    if (lines.length < 2) {
+      return { success: true, inserted: 0, updated: 0 };
+    }
+    const parseCsvLine = (line: string) => {
+      const out: string[] = [];
+      let cur = '';
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQuotes && line[i + 1] === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === ',' && !inQuotes) {
+          out.push(cur.trim());
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      out.push(cur.trim());
+      return out;
+    };
+    const headers = parseCsvLine(lines[0]).map((h) => h.toLowerCase());
+    const idx = (...names: string[]) => headers.findIndex((h) => names.some((n) => h === n || h.includes(n)));
+    const iCode = idx('code', 'sku');
+    const iName = idx('name', 'product');
+    const iType = idx('type');
+    const iFamily = idx('family', 'category');
+    const iVariant = idx('variant');
+    const iUnit = idx('unit', 'uom');
+    const iBrand = idx('brand');
+    const iGst = idx('gst');
+    const iHsn = idx('hsn');
+    const iDispatch = idx('dispatch');
+    const items = lines
+      .slice(1)
+      .map((line: string) => {
+        const cols = parseCsvLine(line);
+        const name = iName >= 0 ? cols[iName] : cols[2] || cols[1] || cols[0];
+        if (!name) return null;
+        const sku = (iCode >= 0 ? cols[iCode] : cols[1]) || `SKU-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+        return {
+          name,
+          sku,
+          productType: iType >= 0 ? cols[iType] : undefined,
+          category: iFamily >= 0 ? cols[iFamily] : undefined,
+          variantDetails: iVariant >= 0 ? cols[iVariant] : undefined,
+          unit: iUnit >= 0 ? cols[iUnit] : undefined,
+          brand: iBrand >= 0 ? cols[iBrand] : undefined,
+          gstRate: iGst >= 0 && cols[iGst] !== '' ? Number(cols[iGst]) : undefined,
+          hsnCode: iHsn >= 0 ? cols[iHsn] : undefined,
+          dispatchCategory: iDispatch >= 0 ? cols[iDispatch] : undefined,
+        };
+      })
+      .filter(Boolean);
+    const res = await this.productsService.bulkCreate(user.companyId, items);
+    return { success: true, inserted: res.count || 0, updated: 0 };
   }
 
   @RequirePermissions(

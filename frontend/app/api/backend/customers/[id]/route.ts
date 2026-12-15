@@ -22,7 +22,7 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const safeId = encodeURIComponent(id);
   return forwardBackendRequest({
     token: extractToken(request),
-    path: `/customers/${safeId}`,
+    path: `/sales/customers/${safeId}`,
     method: 'GET',
     requestId: request.headers.get('x-request-id') ?? undefined,
   });
@@ -44,7 +44,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   const body = await request.json();
   return forwardBackendRequest({
     token: extractToken(request),
-    path: `/customers/${safeId}`,
+    path: `/sales/customers/${safeId}`,
     method: 'PATCH',
     body,
     idempotencyKey: idempotencyKey!,

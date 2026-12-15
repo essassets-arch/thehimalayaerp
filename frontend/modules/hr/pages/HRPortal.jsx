@@ -328,7 +328,9 @@ export default function HRPortal() {
     dispatch({ type: 'UPDATE_LEAVE', payload: { id: leaveId, status: newStatus } });
 
     try {
-      await apiClient.patch(`/admin/employees/leaves/${leaveId}`, { status: newStatus });
+      await apiClient.patch(`/leaves/${leaveId}/${isApproved ? 'approve' : 'reject'}`, {
+        remarks: isApproved ? 'Approved by HR' : 'Rejected by HR'
+      });
     } catch (err) {
       // Route may not exist yet — local dispatch already done
       console.warn('Leave approval DB sync failed:', err.message);

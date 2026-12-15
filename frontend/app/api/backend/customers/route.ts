@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
 
   return forwardBackendRequest({
     token,
-    path: '/customers',
+    path: '/sales/customers',
     method: 'GET',
     query: url.searchParams,
     requestId: request.headers.get('x-request-id') ?? undefined,
@@ -47,7 +47,7 @@ export async function POST(request: NextRequest) {
   const body = await request.json();
   return forwardBackendRequest({
     token,
-    path: '/customers',
+    path: '/sales/customers',
     method: 'POST',
     body,
     idempotencyKey: idempotencyKey!,

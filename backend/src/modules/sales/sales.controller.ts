@@ -160,6 +160,12 @@ export class SalesController {
     return this.salesService.getOrder(target, req.user?.sub, req.user?.role);
   }
 
+  @Get(':id/timeline')
+  @RequirePermissions('sales.orders.read')
+  async getOrderTimeline(@Param('id') id: string, @Req() req: any): Promise<any> {
+    return this.salesService.getOrderTimeline(id, req.user?.sub, req.user?.role);
+  }
+
   @Get(':id')
   @RequirePermissions(
     'sales.orders.read',
@@ -392,6 +398,107 @@ export class SalesController {
   @RequirePermissions('sales.orders.update')
   async restoreOrder(@Param('id') id: string) {
     return this.salesService.restoreOrder(id);
+  }
+
+  @Post(':id/cancel')
+  @RequirePermissions('sales.orders.update')
+  @UseInterceptors(IdempotencyInterceptor)
+  async cancelOrder(
+    @Param('id') id: string,
+    @Body() dto: WorkflowActionDto,
+    @Req() req: any,
+  ) {
+    return this.salesService.processAction(
+      id,
+      { ...dto, action: 'CANCEL' },
+      req.user?.sub,
+      req.user?.role,
+    );
+  }
+
+  @Post(':id/customer-po')
+  @RequirePermissions('sales.orders.update')
+  async attachCustomerPo(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.salesService.attachCustomerPo(
+      id,
+      body,
+      req.user?.sub,
+      req.user?.role,
+    );
+  }
+
+  @Post(':id/credit-check')
+  @RequirePermissions('sales.orders.update', 'finance.credit.read')
+  async runCreditCheck(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.salesService.runCreditCheck(
+      id,
+      body,
+      req.user?.sub,
+      req.user?.role,
+    );
+  }
+
+  @Post(':id/credit-exception/approve')
+  @RequirePermissions('sales.orders.approve', 'finance.credit.approve')
+  async approveCreditException(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.salesService.approveCreditException(
+      id,
+      body,
+      req.user?.sub,
+      req.user?.role,
+    );
+  }
+
+  @Patch(':id/followup')
+  @RequirePermissions('sales.orders.update')
+  async saveFollowup(
+    @Param('id') id: string,
+    @Body() body: { text?: string; nextDate?: string; remarks?: string },
+    @Req() req: any,
+  ) {
+    return this.salesService.saveFollowup(
+      id,
+      body,
+      req.user?.sub,
+      req.user?.role,
+    );
+  }
+
+  @Patch(':id/status')
+  @RequirePermissions('sales.orders.update', 'finance.invoice.update', 'finance.payment.update')
+  async patchOrderStatus(
+    @Param('id') id: string,
+    @Body() body: { status?: string; remarks?: string },
+    @Req() req: any,
+  ) {
+    const raw = String(body?.status || '').trim().toUpperCase();
+    const actionMap: Record<string, string> = {
+      CLOSED: 'COMPLETE',
+      COMPLETED: 'COMPLETE',
+      COMPLETE: 'COMPLETE',
+      CANCELLED: 'CANCEL',
+      CANCEL: 'CANCEL',
+      CONFIRMED: 'CONFIRM',
+    };
+    const mappedAction = actionMap[raw] || raw || 'COMPLETE';
+    return this.salesService.processAction(
+      id,
+      { action: mappedAction, remarks: body?.remarks },
+      req.user?.sub,
+      req.user?.role,
+    );
   }
 }
 

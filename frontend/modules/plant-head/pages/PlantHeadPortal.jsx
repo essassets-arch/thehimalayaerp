@@ -775,17 +775,21 @@ export default function PlantHeadPortal({ overrideView } = {}) {
       confirmButtonText: '✓ Approve & Send to Finance',
       confirmButtonColor: '#22c55e',
       preConfirm: () => {
-        const approvedItems = lineItems.map((item, i) => ({
-          ...item,
-          quantity_ordered: Number(document.getElementById(`item-qty-${i}`)?.value) || item.quantity_ordered || item.quantity || 0
-        }));
+        const approvedItems = lineItems.map((item, i) => {
+          const qtyVal = Number(document.getElementById(`item-qty-${i}`)?.value) || item.approvedQuantity || item.quantity_ordered || item.quantity || 0;
+          return {
+            ...item,
+            approvedQuantity: qtyVal,
+            quantity_ordered: qtyVal
+          };
+        });
         const remarks = document.getElementById('indent-approve-remarks')?.value?.trim();
         return { approvedItems, remarks };
       }
     });
     if (!value) return;
     approveMaterialIndent(indent.id, value.remarks || 'Approved by Plant Head');
-    apiClient.patch(`/plant-head/material-indents/${indent.id}/approve`, {
+    apiClient.patch(`/procurement/plant-head/material-indents/${indent.id}/approve`, {
       items: value.approvedItems, remarks: value.remarks
     }).catch(() => { });
     showToast?.('Indent approved and sent to Finance.');
@@ -806,7 +810,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
     });
     if (!remarks) return;
     rejectMaterialIndent(indent.id, remarks);
-    apiClient.patch(`/plant-head/material-indents/${indent.id}/reject`, { remarks }).catch(() => { });
+    apiClient.patch(`/procurement/plant-head/material-indents/${indent.id}/reject`, { remarks }).catch(() => { });
     showToast?.('Indent rejected.');
   };
 
@@ -824,7 +828,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
     });
     if (!remarks) return;
     returnMaterialIndent(indent.id, remarks);
-    apiClient.patch(`/plant-head/material-indents/${indent.id}/return`, { remarks }).catch(() => { });
+    apiClient.patch(`/procurement/plant-head/material-indents/${indent.id}/return`, { remarks }).catch(() => { });
     showToast?.('Indent returned for correction.');
   };
 
@@ -5907,9 +5911,11 @@ export default function PlantHeadPortal({ overrideView } = {}) {
                     onClick={() => {
                       const approvedItems = lineItems.map((item, idx) => {
                         const safeId = 'aq-' + ind.id.replace(/[^a-z0-9]/gi, '-') + '-' + idx;
+                        const qtyVal = Number(document.getElementById(safeId)?.value) || item.approvedQuantity || item.quantity_ordered || item.quantity || 0;
                         return {
                           ...item,
-                          quantity_ordered: Number(document.getElementById(safeId)?.value) || item.quantity_ordered || item.quantity || 0
+                          approvedQuantity: qtyVal,
+                          quantity_ordered: qtyVal
                         };
                       });
                       Swal.fire({
@@ -5922,7 +5928,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
                       }).then(result => {
                         if (result.isConfirmed) {
                           approveMaterialIndent(ind.id, result.value || 'Approved by Plant Head');
-                          apiClient.patch('/plant-head/material-indents/' + ind.id + '/approve', {
+                          apiClient.patch('/procurement/plant-head/material-indents/' + ind.id + '/approve', {
                             items: approvedItems, remarks: result.value
                           }).catch(() => { });
                           showToast?.('Indent approved and sent to Finance.');

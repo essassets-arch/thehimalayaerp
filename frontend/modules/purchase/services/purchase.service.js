@@ -88,11 +88,13 @@ export const deleteGRN = async (id) => {
 
 // ===================== HELPER API =====================
 export const getProducts = async () => {
-  const response = await apiClient.get('/purchase/products');
-  return response.data;
+  const response = await apiClient.get('/products?limit=500');
+  const data = response?.data ?? response;
+  return Array.isArray(data) ? data : (data?.data ?? data?.items ?? []);
 };
 
 export const getWarehouses = async () => {
-  const response = await apiClient.get('/purchase/warehouses');
-  return response.data;
+  const response = await apiClient.get('/api/backend/warehouses');
+  const data = response?.data ?? response;
+  return Array.isArray(data) ? data : (data?.data ?? data?.items ?? []);
 };

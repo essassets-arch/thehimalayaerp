@@ -11,10 +11,11 @@ export default function ReceivableFilters({ onFilterChange, activeFilters }) {
     // Fetch customers for the dropdown
     const loadCustomers = async () => {
       try {
-        const res = await apiClient.get('/v1/finance-executive/customers');
-        if (res.success) {
-          setCustomers(res.data);
-        }
+        const res = await apiClient.get('/sales/customers?limit=200');
+        const list = Array.isArray(res)
+          ? res
+          : (Array.isArray(res?.data) ? res.data : (Array.isArray(res?.items) ? res.items : []));
+        setCustomers(list);
       } catch (err) {
         console.error('Failed to load customers for filters:', err);
       }

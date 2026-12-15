@@ -18,7 +18,7 @@ export async function POST(
 
   return forwardBackendRequest({
     token,
-    path: `/customers/${id}/restore`,
+    path: `/sales/customers/${id}/restore`,
     method: 'POST',
     body,
     headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,

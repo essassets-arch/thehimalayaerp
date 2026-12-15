@@ -1859,6 +1859,18 @@ export class SalesService {
       if (dto.customerPurchaseOrderNo !== undefined) {
         updateData.customerPurchaseOrderNo = dto.customerPurchaseOrderNo.trim() || null;
       }
+      if (dto.customerPurchaseOrderFileUrl !== undefined) {
+        updateData.customerPurchaseOrderFileUrl =
+          dto.customerPurchaseOrderFileUrl && String(dto.customerPurchaseOrderFileUrl).trim()
+            ? String(dto.customerPurchaseOrderFileUrl).trim()
+            : null;
+      }
+      if (dto.nextReminder !== undefined) {
+        updateData.nextReminder =
+          dto.nextReminder && String(dto.nextReminder).trim()
+            ? new Date(dto.nextReminder)
+            : null;
+      }
       if (dto.customerPurchaseOrderDate !== undefined) {
         updateData.customerPurchaseOrderDate =
           dto.customerPurchaseOrderDate && String(dto.customerPurchaseOrderDate).trim()
@@ -2131,6 +2143,268 @@ export class SalesService {
         },
       });
     });
+  }
+
+  private async resolveScopedOrderRecord(
+    id: string,
+    userId?: string,
+    role?: string,
+  ) {
+    const mapped = await this.getOrder(id, userId, role);
+    const record = await this.prisma.salesOrder.findUnique({
+      where: { id: mapped.id },
+      include: { customer: true },
+    });
+    if (!record) {
+      throw new NotFoundException(`Sales order '${id}' not found`);
+    }
+    return { mapped, record };
+  }
+
+  async getOrderTimeline(id: string, userId?: string, role?: string) {
+    const { record } = await this.resolveScopedOrderRecord(id, userId, role);
+    const [wfEvents, orderHistories] = await Promise.all([
+      this.prisma.workflowHistory.findMany({
+        where: {
+          entityType: { in: ['SALES_ORDER', 'SalesOrder', 'sales_order'] },
+          entityId: record.id,
+        },
+        orderBy: { createdAt: 'desc' },
+      }),
+      this.prisma.salesOrderHistory.findMany({
+        where: { salesOrderId: record.id },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    const userIds = Array.from(
+      new Set(
+        wfEvents
+          .map((e) => e.userId)
+          .filter((u): u is string => Boolean(u && u !== 'SYSTEM')),
+      ),
+    );
+    const users = userIds.length
+      ? await this.prisma.user.findMany({
+          where: { id: { in: userIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const userMap = new Map(users.map((u) => [u.id, u.name]));
+
+    const events = wfEvents.map((e) => ({
+      id: e.id,
+      action: e.action || `${e.fromStatus} -> ${e.toStatus}`,
+      fromState: e.fromStatus,
+      toState: e.toStatus,
+      performedBy: userMap.get(e.userId) || e.userId || null,
+      remarks: e.remarks || null,
+      createdAt: e.createdAt.toISOString(),
+    }));
+
+    if (events.length === 0 && orderHistories.length > 0) {
+      for (const h of orderHistories) {
+        events.push({
+          id: h.id,
+          action: 'ORDER_UPDATED',
+          fromState: record.status,
+          toState: record.status,
+          performedBy: null,
+          remarks: 'Order record updated',
+          createdAt: h.createdAt.toISOString(),
+        });
+      }
+    }
+
+    return events;
+  }
+
+  async attachCustomerPo(
+    id: string,
+    body: {
+      customerPurchaseOrderNo?: string;
+      poNumber?: string;
+      customerPurchaseOrderDate?: string | null;
+      poDate?: string | null;
+      customerPurchaseOrderFileUrl?: string | null;
+      fileUrl?: string | null;
+      expectedVersion?: number;
+    },
+    userId?: string,
+    role?: string,
+  ) {
+    const { record } = await this.resolveScopedOrderRecord(id, userId, role);
+    if (
+      body?.expectedVersion !== undefined &&
+      record.version !== Number(body.expectedVersion)
+    ) {
+      throw new ConflictException(
+        `Sales order version mismatch (expected ${body.expectedVersion}, actual ${record.version}).`,
+      );
+    }
+
+    const dto: UpdateSalesOrderDto = {
+      customerPurchaseOrderNo:
+        body?.customerPurchaseOrderNo ?? body?.poNumber ?? record.customerPurchaseOrderNo ?? '',
+      customerPurchaseOrderDate:
+        body?.customerPurchaseOrderDate ??
+        body?.poDate ??
+        (record.customerPurchaseOrderDate
+          ? record.customerPurchaseOrderDate.toISOString()
+          : null),
+      customerPurchaseOrderFileUrl:
+        body?.customerPurchaseOrderFileUrl ??
+        body?.fileUrl ??
+        record.customerPurchaseOrderFileUrl ??
+        null,
+    };
+
+    return this.updateOrder(record.id, dto, userId, role);
+  }
+
+  async runCreditCheck(
+    id: string,
+    body: { expectedVersion?: number; remarks?: string } = {},
+    userId?: string,
+    role?: string,
+  ) {
+    const { record } = await this.resolveScopedOrderRecord(id, userId, role);
+    if (
+      body?.expectedVersion !== undefined &&
+      record.version !== Number(body.expectedVersion)
+    ) {
+      throw new ConflictException(
+        `Sales order version mismatch (expected ${body.expectedVersion}, actual ${record.version}).`,
+      );
+    }
+
+    const amount = Number(record.totalAmount || 0);
+    let check: any;
+    try {
+      check = await this.creditService.checkCreditLimit(
+        record.customerId,
+        amount,
+        'SALES_ORDER',
+      );
+    } catch (err: any) {
+      check = {
+        allowed: false,
+        requiresApproval: true,
+        currentBalance: Number(record.outstandingAmount || 0),
+        creditLimit: Number(record.customer?.creditLimit || 0),
+        projectedBalance: Number(record.outstandingAmount || 0) + amount,
+        reason: err?.message,
+      };
+    }
+
+    const creditLimit = Number(check?.creditLimit || record.customer?.creditLimit || 0);
+    const outstanding = Number(check?.currentBalance || 0);
+    const available = Math.max(0, creditLimit - outstanding);
+    const resultEnum = check?.allowed ? 'PASSED' : 'HOLD';
+
+    await this.prisma.salesOrderCreditReview.create({
+      data: {
+        salesOrderId: record.id,
+        outstandingAmount: outstanding,
+        approvedCreditLimit: creditLimit,
+        availableCredit: available,
+        paymentTermsDays: record.paymentTermDays ?? record.paymentTermsDays ?? null,
+        result: resultEnum,
+        reviewedById: userId || null,
+        approvalRemarks: body?.remarks || check?.reason || null,
+      },
+    });
+
+    await this.prisma.salesOrder.update({
+      where: { id: record.id },
+      data: { version: { increment: 1 }, updatedById: userId || record.updatedById },
+    });
+
+    return this.getOrder(record.id, userId, role);
+  }
+
+  async approveCreditException(
+    id: string,
+    body: { expectedVersion?: number; remarks?: string } = {},
+    userId?: string,
+    role?: string,
+  ) {
+    const { record } = await this.resolveScopedOrderRecord(id, userId, role);
+    if (
+      body?.expectedVersion !== undefined &&
+      record.version !== Number(body.expectedVersion)
+    ) {
+      throw new ConflictException(
+        `Sales order version mismatch (expected ${body.expectedVersion}, actual ${record.version}).`,
+      );
+    }
+
+    const latestReview = await this.prisma.salesOrderCreditReview.findFirst({
+      where: { salesOrderId: record.id },
+      orderBy: { reviewedAt: 'desc' },
+    });
+
+    if (latestReview) {
+      await this.prisma.salesOrderCreditReview.update({
+        where: { id: latestReview.id },
+        data: {
+          result: 'PASSED',
+          approvedById: userId || null,
+          approvedAt: new Date(),
+          approvalRemarks: body?.remarks || 'Credit exception approved',
+        },
+      });
+    } else {
+      const creditLimit = Number(record.customer?.creditLimit || 0);
+      await this.prisma.salesOrderCreditReview.create({
+        data: {
+          salesOrderId: record.id,
+          outstandingAmount: Number(record.outstandingAmount || 0),
+          approvedCreditLimit: creditLimit,
+          availableCredit: Math.max(0, creditLimit - Number(record.outstandingAmount || 0)),
+          paymentTermsDays: record.paymentTermDays ?? record.paymentTermsDays ?? null,
+          result: 'PASSED',
+          reviewedById: userId || null,
+          approvedById: userId || null,
+          approvedAt: new Date(),
+          approvalRemarks: body?.remarks || 'Credit exception approved',
+        },
+      });
+    }
+
+    await this.prisma.salesOrder.update({
+      where: { id: record.id },
+      data: { version: { increment: 1 }, updatedById: userId || record.updatedById },
+    });
+
+    return this.getOrder(record.id, userId, role);
+  }
+
+  async saveFollowup(
+    id: string,
+    body: { text?: string; nextDate?: string; remarks?: string },
+    userId?: string,
+    role?: string,
+  ) {
+    const { record } = await this.resolveScopedOrderRecord(id, userId, role);
+    const noteText = String(body?.text || body?.remarks || '').trim();
+    const combinedRemarks = noteText
+      ? record.remarks
+        ? `${record.remarks}\n[Follow-up ${new Date().toISOString().slice(0, 10)}]: ${noteText}`
+        : `[Follow-up ${new Date().toISOString().slice(0, 10)}]: ${noteText}`
+      : record.remarks;
+
+    await this.updateOrder(
+      record.id,
+      {
+        nextReminder: body?.nextDate ? String(body.nextDate) : null,
+        remarks: combinedRemarks ?? undefined,
+      },
+      userId,
+      role,
+    );
+
+    return this.getOrder(record.id, userId, role);
   }
 }
 

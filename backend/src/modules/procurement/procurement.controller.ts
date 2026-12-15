@@ -7,6 +7,7 @@ import {
   Controller,
   Get,
   Param,
+  Patch,
   Post,
   Query,
   Req,
@@ -209,8 +210,9 @@ export class ProcurementController {
   createIndent(@Body() d: any, @Req() r: any) {
     return this.service.createIndent(d, r.user?.sub);
   }
-  @Post('indents/:id/:action')
-  @RequirePermissions('procurement.indents.update')
+  @Post(['indents/:id/:action', 'plant-head/material-indents/:id/:action'])
+  @Patch('plant-head/material-indents/:id/:action')
+  @RequirePermissions('procurement.indents.update', 'procurement.procurement.read')
   @Roles(
     'PLANT_HEAD',
     'PLANT_HEAD_MANAGER',

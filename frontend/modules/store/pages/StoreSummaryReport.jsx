@@ -42,7 +42,7 @@ export const StoreSummaryReport = () => {
       const [rawProductsRes, storeDashRes, indentsRes, dailyReportsRes, matReqsRes] = await Promise.allSettled([
         backendFetch('/api/backend/products?type=RAW_MATERIAL'),
         backendFetch('/api/backend/inventory/dashboard'),
-        backendFetch('/api/backend/procurement/material-indents'),
+        backendFetch('/api/backend/procurement/indents'),
         backendFetch('/api/backend/production/daily-reports?limit=50'),
         backendFetch('/api/backend/material-requests')
       ]);

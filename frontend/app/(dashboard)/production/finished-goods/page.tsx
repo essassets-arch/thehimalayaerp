@@ -128,12 +128,18 @@ export default function FinishedGoodsPage() {
 
     setIsSubmitting(true);
     try {
-      await backendFetch(`/api/backend/production/finished-goods/${targetId}/adjust`, {
+      const endpoint = adjustType === 'OUT'
+        ? '/api/backend/production/finished-goods/stock-out'
+        : '/api/backend/production/finished-goods/stock-in';
+      const productId = selectedAdjustRow.productId || targetId;
+      await backendFetch(endpoint, {
         method: "POST",
         body: {
+          productId,
           type: adjustType,
           quantity: Number(adjustQty) || 0,
-          reason: adjustReason
+          reason: adjustReason || 'Manual stock adjustment',
+          remarks: adjustReason || 'Manual stock adjustment'
         }
       });
       toast.success(`Stock ${adjustType === 'IN' ? 'added (+)' : 'reduced (-)'} successfully!`);

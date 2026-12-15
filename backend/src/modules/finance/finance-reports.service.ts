@@ -244,4 +244,48 @@ export class FinanceReportsService {
       entity: r.entity,
     }));
   }
+
+  async getAgingReport(query: any = {}) {
+    const invoices = await this.getArInvoices({ ...query, limit: 2000 });
+    const summary: Record<string, { total: number; count: number }> = {
+      '0-30 Days': { total: 0, count: 0 },
+      '31-60 Days': { total: 0, count: 0 },
+      '61-90 Days': { total: 0, count: 0 },
+      '90+ Days': { total: 0, count: 0 },
+    };
+
+    const details = invoices
+      .filter((inv: any) => Number(inv.outstanding || 0) > 0)
+      .map((inv: any) => {
+        const days = Math.max(0, Number(inv.ageingDays || 0));
+        const bucket =
+          days <= 30
+            ? '0-30 Days'
+            : days <= 60
+              ? '31-60 Days'
+              : days <= 90
+                ? '61-90 Days'
+                : '90+ Days';
+        const balanceDue = Number(inv.outstanding || 0);
+        summary[bucket].total += balanceDue;
+        summary[bucket].count += 1;
+        return {
+          customer_name: inv.companyName || 'Customer',
+          invoice_number: inv.invoiceNumber || inv.invoiceNo || inv.id,
+          invoice_date: inv.invoiceDate,
+          due_date: inv.dueDate || inv.invoiceDate,
+          days_overdue: days,
+          balance_due: balanceDue,
+          aging_bucket: bucket,
+        };
+      });
+
+    return {
+      success: true,
+      data: {
+        summary,
+        details,
+      },
+    };
+  }
 }

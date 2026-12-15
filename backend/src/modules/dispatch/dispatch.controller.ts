@@ -6,6 +6,7 @@ import {
   UseGuards,
   Controller,
   Get,
+  Patch,
   Post,
   Body,
   Param,
@@ -282,11 +283,60 @@ export class DispatchController {
     const dto: ConfirmDeliveryDto = {
       receiverName: body.receivedBy || body.receiverName || 'Authorized Receiver',
       receiverPhone: body.receiverPhone || '',
-      deliveryRemarks: body.deliveryRemarks || '',
+      receiverDesignation: body.receiverDesignation || undefined,
+      deliveryRemarks: body.deliveryRemarks || body.remarks || '',
       podImageUrl: podUrl || '/uploads/pod/default-pod.png',
       deliveredAt: body.deliveredAt ? String(body.deliveredAt) : new Date().toISOString(),
+      deliveredQuantity:
+        body.deliveredQuantity !== undefined ? Number(body.deliveredQuantity) : undefined,
+      shortQuantity:
+        body.shortQuantity !== undefined ? Number(body.shortQuantity) : undefined,
+      damagedQuantity:
+        body.damagedQuantity !== undefined ? Number(body.damagedQuantity) : undefined,
     };
 
     return this.dispatchService.confirmDelivery(id, dto, userId);
+  }
+
+  @Post(':id')
+  @Patch(':id')
+  @RequirePermissions(
+    'logistics.dispatches.create',
+    'logistics.dispatches.update',
+    'logistics.dispatches.confirm-delivery',
+  )
+  async updateDispatchDraft(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+    @Headers() headers: Record<string, string>,
+  ) {
+    const { userId } = this.extractAuthData(req, headers);
+    return this.dispatchService.updateDraft(id, body, userId, req.user?.role);
+  }
+
+  @Post(':id/:stage')
+  @RequirePermissions(
+    'logistics.dispatches.create',
+    'logistics.dispatches.update',
+    'logistics.dispatches.start-delivery',
+    'logistics.dispatches.confirm-delivery',
+    'logistics.dispatches.read',
+  )
+  async executeDispatchStage(
+    @Param('id') id: string,
+    @Param('stage') stage: string,
+    @Body() body: any,
+    @Req() req: any,
+    @Headers() headers: Record<string, string>,
+  ) {
+    const { userId } = this.extractAuthData(req, headers);
+    return this.dispatchService.executeWorkflowStage(
+      id,
+      stage,
+      body,
+      userId,
+      req.user?.role,
+    );
   }
 }

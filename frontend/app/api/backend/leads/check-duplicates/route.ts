@@ -9,8 +9,21 @@ export const dynamic = 'force-dynamic';
 export async function GET(request: NextRequest) {
   const authHeader = request.headers.get('Authorization');
   const token = authHeader ? authHeader.split(' ')[1] : undefined;
-  const policy = bridgePolicies.checkLeadDuplicates;
-  const body = await request.json();
+  const url = new URL(request.url);
+
+  return forwardBackendRequest({
+    token,
+    path: '/leads/check-duplicates',
+    method: 'GET',
+    query: url.searchParams,
+    requestId: request.headers.get('x-request-id') ?? undefined,
+  });
+}
+
+export async function POST(request: NextRequest) {
+  const authHeader = request.headers.get('Authorization');
+  const token = authHeader ? authHeader.split(' ')[1] : undefined;
+  const body = await request.json().catch(() => ({}));
 
   return forwardBackendRequest({
     token,

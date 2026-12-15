@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
 
   return forwardBackendRequest({
     token,
-    path: '/customers/check-duplicates',
+    path: '/sales/customers/check-duplicates',
     method: 'GET',
     query: url.searchParams,
     requestId: request.headers.get('x-request-id') ?? undefined,

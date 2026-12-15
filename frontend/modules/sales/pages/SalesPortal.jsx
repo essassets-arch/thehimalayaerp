@@ -598,8 +598,9 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
     for (const file of files) {
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('category', 'replacements');
 
-      const res = await fetch('/api/uploads/replacements', {
+      const res = await fetch('/api/upload', {
         method: 'POST',
         headers: {
           ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -612,7 +613,7 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
       if (!res.ok || body.success === false) {
         throw new Error(body.error || body.message || `Failed to upload ${file.name}`);
       }
-      uploaded.push(body.data);
+      uploaded.push(body.data ?? body);
     }
 
     return uploaded;

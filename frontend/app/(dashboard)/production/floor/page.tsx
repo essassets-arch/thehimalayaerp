@@ -561,7 +561,7 @@ export default function ProductionFloorPage() {
     setCompletingId(jobId);
     try {
       await Promise.allSettled([
-        backendFetch(`/api/backend/production/production/${jobId}/complete`, { 
+        backendFetch(`/api/backend/production/${jobId}/complete`, { 
           method: 'POST', 
           body: { remarks: formValues.remarks, quantityProduced: formValues.producedQty } 
         }),
@@ -637,7 +637,7 @@ export default function ProductionFloorPage() {
     try {
       for (const item of activeItems) {
         await Promise.allSettled([
-          backendFetch(`/api/backend/production/production/${item.id}/complete`, { method: 'POST', body: { remarks: 'Batch complete by order' } }),
+          backendFetch(`/api/backend/production/${item.id}/complete`, { method: 'POST', body: { remarks: 'Batch complete by order' } }),
           backendFetch(`/api/backend/production/work-orders/${item.id}/complete`, { method: 'POST', body: { remarks: 'Batch complete by order' } }),
           backendFetch(`/api/backend/production/work-orders/${item.id}/action`, { method: 'POST', body: { action: 'COMPLETE', remarks: 'Batch complete by order' } })
         ]);

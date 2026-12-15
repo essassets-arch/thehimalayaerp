@@ -15,7 +15,7 @@ export async function GET(
 
   return forwardBackendRequest({
     token,
-    path: `/customers/${id}`,
+    path: `/sales/customers/${id}`,
     method: 'GET',
     requestId: request.headers.get('x-request-id') ?? undefined,
   });
@@ -34,7 +34,7 @@ export async function PATCH(
 
   return forwardBackendRequest({
     token,
-    path: `/customers/${id}`,
+    path: `/sales/customers/${id}`,
     method: 'PATCH',
     body,
     headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,

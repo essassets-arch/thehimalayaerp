@@ -274,6 +274,65 @@ export class SuperAdminController {
     return this.superAdminService.getRoles();
   }
 
+  @Post('roles')
+  async createRole(@Body() body: any, @CurrentUser() user: any) {
+    return this.superAdminService.createRole(body, user?.sub);
+  }
+
+  @Put('roles/:id')
+  async updateRole(
+    @Param('id') id: string,
+    @Body() body: any,
+    @CurrentUser() user: any,
+  ) {
+    return this.superAdminService.updateRole(id, body, user?.sub);
+  }
+
+  @Delete('roles/:id')
+  async deleteRole(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.superAdminService.deleteRole(id, user?.sub);
+  }
+
+  @Get('stats')
+  async getStats(@Query() query: any) {
+    return this.superAdminService.getDashboardStats(query);
+  }
+
+  @Get('workspaces')
+  async getWorkspaces(@CurrentUser() user: any) {
+    return this.superAdminService.getWorkspaces(user?.companyId);
+  }
+
+  @Get('modules')
+  async getModules(@Query('company_id') companyId?: string, @CurrentUser() user?: any) {
+    return this.superAdminService.getModules(companyId || user?.companyId);
+  }
+
+  @Post('modules/toggle')
+  async toggleModule(
+    @Body() body: { module_id?: string; moduleId?: string; company_id?: string },
+    @CurrentUser() user?: any,
+  ) {
+    return this.superAdminService.toggleModule(
+      body?.module_id || body?.moduleId || '',
+      body?.company_id || user?.companyId,
+      user?.sub,
+    );
+  }
+
+  @Get('settings')
+  async getSettings(@Query('company_id') companyId?: string, @CurrentUser() user?: any) {
+    return this.superAdminService.getSettings(companyId || user?.companyId);
+  }
+
+  @Put('settings')
+  async updateSettings(
+    @Body() body: any,
+    @CurrentUser() user?: any,
+  ) {
+    return this.superAdminService.updateSettings(body, user?.companyId, user?.sub);
+  }
+
   @Get('employees')
   async getEmployees() {
     return this.superAdminService.getEmployees();

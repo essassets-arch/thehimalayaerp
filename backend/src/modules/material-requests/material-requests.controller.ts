@@ -105,4 +105,31 @@ export class MaterialRequestsController {
       req.user.companyId,
     );
   }
+
+  @RequirePermissions(
+    'admin.materialrequests.update',
+    'materialrequests.update',
+    'store.materialrequests.update',
+    'store.materialrequests.approve',
+    'production.materialrequests.update',
+  )
+  @Post(':id/issue')
+  issueMaterials(@Param('id') id: string, @Body() dto: any, @Req() req: any) {
+    const rawItems = Array.isArray(dto?.items)
+      ? dto.items
+      : Array.isArray(dto?.materialsIssued)
+        ? dto.materialsIssued.map((m: any) => ({
+            id: m.id,
+            materialId: m.materialId || m.productId,
+            materialName: m.materialName,
+            issuedQty: Number(m.quantityIssued ?? m.issuedQty ?? 0),
+          }))
+        : [];
+    return this.service.updateStatus(
+      id,
+      { ...dto, status: 'ISSUED_TO_PRODUCTION', items: rawItems },
+      req.user.sub ?? req.user.id,
+      req.user.companyId,
+    );
+  }
 }

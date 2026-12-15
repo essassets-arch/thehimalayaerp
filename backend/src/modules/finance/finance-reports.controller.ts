@@ -79,4 +79,18 @@ export class FinanceReportsController {
   async getArInvoices(@Query() query: any) {
     return this.service.getArInvoices(query);
   }
+
+  @Get('aging')
+  @RequirePermissions('finance.reports.read', 'finance.invoice.read', 'finance.payment.read')
+  @Roles(
+    'FINANCE',
+    'FINANCE_MANAGER',
+    'FINANCE_EXECUTIVE',
+    'ADMIN',
+    'SUPER_ADMIN',
+    'SUPERADMIN',
+  )
+  async getAgingReport(@Query() query: any) {
+    return this.service.getAgingReport(query);
+  }
 }

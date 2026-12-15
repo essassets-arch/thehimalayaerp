@@ -375,7 +375,7 @@ export default function HRNotificationsView() {
       setLoadingAlerts(true);
       const [leavesRes, attRes] = await Promise.allSettled([
         apiClient.get('/leaves?status=PENDING&limit=25'),
-        apiClient.get('/attendance-requests?status=PENDING&limit=25')
+        apiClient.get('/attendance-requests/pending')
       ]);
 
       const liveAlerts = [];

@@ -185,6 +185,7 @@ export class EmployeesController {
   }
 
   @Patch('employees/:id')
+  @Put('employees/:id')
   @RequirePermissions('hr.employees.update')
   update(@Param('id') id: string, @Body() body: any, @Req() req: any) {
     return this.employees.update(id, body, req.user, req.requestId);

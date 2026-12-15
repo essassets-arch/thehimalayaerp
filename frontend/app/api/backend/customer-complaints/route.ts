@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
 
   return forwardBackendRequest({
     token,
-    path: '/customer-complaints',
+    path: '/sales/complaints',
     method: 'GET',
     query: url.searchParams,
     requestId: request.headers.get('x-request-id') ?? undefined,
@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
 
   return forwardBackendRequest({
     token,
-    path: '/customer-complaints',
+    path: '/sales/complaints',
     method: 'POST',
     body,
     headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
