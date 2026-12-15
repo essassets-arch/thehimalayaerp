@@ -1,13 +1,31 @@
-import jsPDF from 'jspdf';
-import autoTable from 'jspdf-autotable';
-import * as htmlToImage from 'html-to-image';
-import html2canvas from 'html2canvas';
-import { saveAs } from 'file-saver';
+import { saveAs as _unusedSaveAs } from 'file-saver';
+// Heavy export libraries (jspdf, jspdf-autotable, html-to-image, html2canvas, file-saver, logosBase64)
+// are dynamically imported inside async export helpers so initial portal First Load JS stays lean.
 import { apiClient } from '../lib/apiClient';
-import { clientLogos } from './logosBase64';
 import { resolveQuotationTerms } from './sales/quotationTerms';
 import { isCurrentUserCustomerBlind } from '../shared/utils/customerPrivacy';
 import { useAuthStore } from '../store/authStore';
+
+let _pdfLibsPromise = null;
+const loadPdfLibs = () => {
+  if (!_pdfLibsPromise) {
+    _pdfLibsPromise = Promise.all([import('jspdf'), import('jspdf-autotable')]).then(
+      ([jspdfMod, autoTableMod]) => ({
+        jsPDF: jspdfMod.default || jspdfMod.jsPDF,
+        autoTable: autoTableMod.default || autoTableMod,
+      }),
+    );
+  }
+  return _pdfLibsPromise;
+};
+
+let _clientLogosPromise = null;
+const loadClientLogos = () => {
+  if (!_clientLogosPromise) {
+    _clientLogosPromise = import('./logosBase64').then((m) => m.clientLogos);
+  }
+  return _clientLogosPromise;
+};
 
 export const isApkEnvironment = () => {
   if (typeof window === 'undefined') return false;
@@ -307,6 +325,7 @@ export const safeSaveFile = async (data, filename, mimeType = 'application/octet
   // 6. File-Saver saveAs Fallback for Web Browsers
   try {
     if (blob) {
+      const { saveAs } = await import('file-saver');
       saveAs(blob, safeFilename);
     }
   } catch (saveAsErr) {}
@@ -381,6 +400,7 @@ export const exportToExcel = async (data, filename = 'report.xls', options = {})
  * Export Sales Report to PDF (100% Dynamic with Active Filters and Live Reporting Metrics)
  */
 export const exportSalesReportPDF = async (filters = {}, options = {}) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   let salesData = null;
   const startDate = filters.startDate || filters.date_from || filters.from || '';
   const endDate = filters.endDate || filters.date_to || filters.to || '';
@@ -650,6 +670,7 @@ export const exportSalesReportPDF = async (filters = {}, options = {}) => {
  * Export Finance Report to PDF (100% Dynamic with Active Filters and Live Inflow / AR Aging Metrics)
  */
 export const exportFinanceReportPDF = async (filters = {}) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   let finData = null;
   const startDate = filters.startDate || filters.date_from || filters.from || '';
   const endDate = filters.endDate || filters.date_to || filters.to || '';
@@ -921,6 +942,7 @@ export const exportFinanceReportPDF = async (filters = {}) => {
  * Export Production Report to PDF (100% Dynamic with Active Filters and Live Telemetry)
  */
 export const exportProductionReportPDF = async (filters = {}) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   let prodData = null;
   const startDate = filters.startDate || filters.date_from || filters.from || '';
   const endDate = filters.endDate || filters.date_to || filters.to || '';
@@ -1156,6 +1178,7 @@ export const exportProductionReportPDF = async (filters = {}) => {
  * Export Dispatch Report to PDF (100% Dynamic with Live Logistics Telemetry & Manifest)
  */
 export const exportDispatchReportPDF = async (filters = {}) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   let dispData = filters.report || null;
   const startDate = filters.startDate || filters.date_from || filters.from || '';
   const endDate = filters.endDate || filters.date_to || filters.to || '';
@@ -1307,6 +1330,7 @@ export const exportDispatchReportPDF = async (filters = {}) => {
  * Export Inventory Report to PDF (100% Dynamic with Active Filters and Live Stock Valuation Metrics)
  */
 export const exportInventoryReportPDF = async (filters = {}) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   let invData = null;
   const startDate = filters.startDate || filters.date_from || filters.from || '';
   const endDate = filters.endDate || filters.date_to || filters.to || '';
@@ -1490,6 +1514,7 @@ export const exportInventoryReportPDF = async (filters = {}) => {
  * Export Aging Report to PDF
  */
 export const exportAgingReportPDF = async () => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   const response = await apiClient.get('/reports/finance/aging');
   const { data } = response;
 
@@ -1591,6 +1616,7 @@ export const exportAgingReportPDF = async () => {
  * Export Invoice to PDF
  */
 export const exportInvoicePDF = async (invoiceId) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   const response = await apiClient.get(`/finance/invoices/${invoiceId}`);
   const invoice = response.data;
 
@@ -1715,6 +1741,7 @@ export const exportInvoicePDF = async (invoiceId) => {
  * Export Executive Factory Report to PDF (⭐ NEW)
  */
 export const exportExecutiveReportPDF = async (reportData, dateRangeLabel) => {
+  const { jsPDF, autoTable } = await loadPdfLibs();
   const { summary, recommendations, metrics } = reportData;
   const { production, dispatch, store, qc, financial, categories = [], materials = [] } = metrics;
 
@@ -2132,6 +2159,9 @@ export const exportQuotationPDF = async (quotation, returnBlob = false) => {
     const res = await exportQuotationHighQualityPDF('quotation-printable-area', filename, { save: !returnBlob });
     return returnBlob ? res.blob : true;
   }
+
+  const { jsPDF, autoTable } = await loadPdfLibs();
+  const clientLogos = await loadClientLogos();
 
   const doc = new jsPDF({
     orientation: 'portrait',
@@ -2735,6 +2765,7 @@ export const exportQuotationImage = async (elementId, filename = 'quotation.png'
 
     try {
       // Primary ultra-fast capture: htmlToImage at high pixel ratio for crystal clear text, vector waves, and logos
+      const htmlToImage = await import('html-to-image');
       dataUrl = await htmlToImage.toPng(clone, {
         pixelRatio: pixelRatio || 2.5,
         width: 794,
@@ -2748,6 +2779,7 @@ export const exportQuotationImage = async (elementId, filename = 'quotation.png'
     } catch (primaryErr) {
       console.warn('htmlToImage primary capture failed, trying fallback:', primaryErr);
       try {
+        const html2canvas = (await import('html2canvas')).default;
         const canvas = await html2canvas(clone, {
           scale: pixelRatio || 2.5,
           width: 794,
@@ -2807,6 +2839,7 @@ export const exportQuotationHighQualityPDF = async (elementId, filename = 'quota
   const imgW = img.naturalWidth || img.width || 1985;
   const imgH = img.naturalHeight || img.height || 2808;
 
+  const { jsPDF } = await loadPdfLibs();
   const pdf = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',

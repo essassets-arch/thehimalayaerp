@@ -1,13 +1,14 @@
 'use client';
 
 import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import axios from 'axios';
 import { useSearchStore } from '@/store/searchStore';
 import { useRouter, usePathname, useParams } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { useERP, useERPStore } from '../../../shared/context/ERPContext';
-import ExpenseManagementView from '../../../shared/components/ExpenseManagementView';
-import LeaveApprovalView from '../../../shared/components/LeaveApprovalView';
+const ExpenseManagementView = dynamic(() => import('../../../shared/components/ExpenseManagementView'), { ssr: false });
+const LeaveApprovalView = dynamic(() => import('../../../shared/components/LeaveApprovalView'), { ssr: false });
 import { useAuth } from '../../../shared/context/AuthContext';
 import { adminService } from '../../../services/admin.service';
 import { backendFetch } from '../../../lib/backendFetch';
@@ -34,11 +35,11 @@ import Timeline from '../../../shared/components/Timeline';
 import ApprovalHistory from '../../../shared/components/ApprovalHistory';
 import EnterpriseAlerts from '../../../shared/components/EnterpriseAlerts';
 import EnterpriseKPIDashboard from '../../../shared/components/EnterpriseKPIDashboard';
-import DailyAgendaCalendar from '../../../components/DailyAgendaCalendar';
-import CustomerComplaintManagement from '../../../components/CustomerComplaintManagement';
-import SamplesView from '../../../components/SamplesView';
-import QuotationsView from '../../../components/QuotationsView';
-import OrdersView from '../../../components/OrdersView';
+const DailyAgendaCalendar = dynamic(() => import('../../../components/DailyAgendaCalendar'), { ssr: false });
+const CustomerComplaintManagement = dynamic(() => import('../../../components/CustomerComplaintManagement'), { ssr: false });
+const SamplesView = dynamic(() => import('../../../components/SamplesView'), { ssr: false });
+const QuotationsView = dynamic(() => import('../../../components/QuotationsView'), { ssr: false });
+const OrdersView = dynamic(() => import('../../../components/OrdersView'), { ssr: false });
 import { useConfirm } from '../../../components/ui/ConfirmDialog';
 import { useToast } from '../../../shared/context/ToastContext';
 import { useQueryClient } from '@tanstack/react-query';
@@ -46,46 +47,46 @@ import { useLoading } from '../../../hooks/useLoading';
 import { exportSalesReportPDF, exportFinanceReportPDF, exportInventoryReportPDF, exportAgingReportPDF } from '../../../services/export.service';
 import { apiClient } from '../../../lib/apiClient';
 import { useSuperAdminData } from '../hooks/useSuperAdminData';
-import ProductMasterUI from '../../../shared/components/ProductMasterUI';
-import CategoryMasterUI from '../../../shared/components/CategoryMasterUI';
-import DailyReportHistoryView from '../../production/components/DailyReportHistoryView';
-import AttendanceView from '../../../shared/components/AttendanceView';
-import FinishedGoodsStockView from '../../../components/FinishedGoodsStockView';
+const ProductMasterUI = dynamic(() => import('../../../shared/components/ProductMasterUI'), { ssr: false });
+const CategoryMasterUI = dynamic(() => import('../../../shared/components/CategoryMasterUI'), { ssr: false });
+const DailyReportHistoryView = dynamic(() => import('../../production/components/DailyReportHistoryView'), { ssr: false });
+const AttendanceView = dynamic(() => import('../../../shared/components/AttendanceView'), { ssr: false });
+const FinishedGoodsStockView = dynamic(() => import('../../../components/FinishedGoodsStockView'), { ssr: false });
 
 
-// Analytics & Filter Control Modules
-import SalesAnalyticsPage from './SalesAnalyticsPage.jsx';
-import PurchaseIndentsView from './PurchaseIndentsView.jsx';
+// Analytics & Filter Control Modules (code-split by route/tab for fast First Load JS)
+const SalesAnalyticsPage = dynamic(() => import('./SalesAnalyticsPage.jsx'), { ssr: false });
+const PurchaseIndentsView = dynamic(() => import('./PurchaseIndentsView.jsx'), { ssr: false });
 import DashboardView from '../components/DashboardView';
-import ProfitabilityAnalyticsPage from './ProfitabilityAnalyticsPage.jsx';
-import PurchaseOrderApproval from '../../procurement/super-admin/PurchaseOrderApproval';
-import DispatchAnalyticsPage from './DispatchAnalyticsPage.jsx';
-import InventoryAnalyticsPage from './InventoryAnalyticsPage.jsx';
-import FinanceAnalyticsPage from './FinanceAnalyticsPage.jsx';
-import ProductionAnalyticsPage from './ProductionAnalyticsPage.jsx';
-import HRAnalyticsPage from './HRAnalyticsPage.jsx';
-import BusinessReportsPage from './BusinessReportsPage.jsx';
+const ProfitabilityAnalyticsPage = dynamic(() => import('./ProfitabilityAnalyticsPage.jsx'), { ssr: false });
+const PurchaseOrderApproval = dynamic(() => import('../../procurement/super-admin/PurchaseOrderApproval'), { ssr: false });
+const DispatchAnalyticsPage = dynamic(() => import('./DispatchAnalyticsPage.jsx'), { ssr: false });
+const InventoryAnalyticsPage = dynamic(() => import('./InventoryAnalyticsPage.jsx'), { ssr: false });
+const FinanceAnalyticsPage = dynamic(() => import('./FinanceAnalyticsPage.jsx'), { ssr: false });
+const ProductionAnalyticsPage = dynamic(() => import('./ProductionAnalyticsPage.jsx'), { ssr: false });
+const HRAnalyticsPage = dynamic(() => import('./HRAnalyticsPage.jsx'), { ssr: false });
+const BusinessReportsPage = dynamic(() => import('./BusinessReportsPage.jsx'), { ssr: false });
 import { SuperAdminFilterProvider } from '../context/SuperAdminFilterContext';
 import SuperAdminAnalyticsFilter from '../components/SuperAdminAnalyticsFilter';
-import BrandAnalysisPage from './BrandAnalysisPage';
-import SuperAdminLiveMapPage from './SuperAdminLiveMapPage';
-import ActiveSessionsPage from './ActiveSessionsPage';
-import BackOfficeReportsAdminView from './BackOfficeReportsAdminView';
-import SalesTargetManagementView from '../components/targets/SalesTargetManagementView';
-import ProductionTargetManagementView from '../components/targets/ProductionTargetManagementView';
+const BrandAnalysisPage = dynamic(() => import('./BrandAnalysisPage'), { ssr: false });
+const SuperAdminLiveMapPage = dynamic(() => import('./SuperAdminLiveMapPage'), { ssr: false });
+const ActiveSessionsPage = dynamic(() => import('./ActiveSessionsPage'), { ssr: false });
+const BackOfficeReportsAdminView = dynamic(() => import('./BackOfficeReportsAdminView'), { ssr: false });
+const SalesTargetManagementView = dynamic(() => import('../components/targets/SalesTargetManagementView'), { ssr: false });
+const ProductionTargetManagementView = dynamic(() => import('../components/targets/ProductionTargetManagementView'), { ssr: false });
 
 
-// Department Views
-import SalesDept from '../departments/SalesDept';
-import ProductionDept from '../departments/ProductionDept';
-import StoreDept from '../departments/StoreDept';
-import PlantDept from '../departments/PlantDept';
-import QCDept from '../departments/QCDept';
-import DispatchDept from '../departments/DispatchDept';
-import FinanceDept from '../departments/FinanceDept';
-import HRDept from '../departments/HRDept';
-import HRSOPsView from '../../hr/components/HRSOPsView';
-import FinanceExpensesWorkspace from '../../finance/pages/FinanceExpensesWorkspace';
+// Department Views (code-split so visiting dashboard doesn't preload all 8 departments)
+const SalesDept = dynamic(() => import('../departments/SalesDept'), { ssr: false });
+const ProductionDept = dynamic(() => import('../departments/ProductionDept'), { ssr: false });
+const StoreDept = dynamic(() => import('../departments/StoreDept'), { ssr: false });
+const PlantDept = dynamic(() => import('../departments/PlantDept'), { ssr: false });
+const QCDept = dynamic(() => import('../departments/QCDept'), { ssr: false });
+const DispatchDept = dynamic(() => import('../departments/DispatchDept'), { ssr: false });
+const FinanceDept = dynamic(() => import('../departments/FinanceDept'), { ssr: false });
+const HRDept = dynamic(() => import('../departments/HRDept'), { ssr: false });
+const HRSOPsView = dynamic(() => import('../../hr/components/HRSOPsView'), { ssr: false });
+const FinanceExpensesWorkspace = dynamic(() => import('../../finance/pages/FinanceExpensesWorkspace'), { ssr: false });
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
   LineChart, Line, PieChart, Pie, Cell, AreaChart, Area, ComposedChart

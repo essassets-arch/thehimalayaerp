@@ -14,6 +14,7 @@
  *  ❌ Local state beyond UI-only concerns (prefillQuotationData, deliveredOrders)
  */
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import dynamic from 'next/dynamic';
 import { useSearchStore } from '@/store/searchStore';
 import { useNotificationStore } from '@/store/notificationStore';
 import { useRouter, usePathname, useParams, useSearchParams } from 'next/navigation';
@@ -32,27 +33,27 @@ import { useQuotations } from '../hooks/useQuotations.js';
 import { useReminders } from '../hooks/useReminders.js';
 import { useOrders } from '../hooks/useOrders.js';
 
-// UI view components (unchanged — still consumed from /components for now)
+// UI view components — lazy-loaded per view for fast First Load JS
 import DashboardView from '../../../components/DashboardView.jsx';
-import EditSample from '../../../components/EditSample.jsx';
-import CreateSample from '../../../components/CreateSample.jsx';
-import LeadsView from '../../../components/LeadsView.jsx';
-import CreateLead from '../../../components/CreateLead.jsx';
-import SamplesView from '../../../components/SamplesView.jsx';
-import QuotationsView from '../../../components/QuotationsView.jsx';
-import CreateQuotation from '../../../components/CreateQuotation.jsx';
-import OrdersView from '../../../components/OrdersView.jsx';
-import PaymentsView from '../../../components/PaymentsView.jsx';
-import PaymentFollowupERPView from '../../../components/PaymentFollowupERPView.jsx';
-import PaymentHistoryView from '../../../components/PaymentHistoryView.jsx';
-import CreatePayment from '../../../components/CreatePayment.jsx';
-import CustomersView from '../../../components/CustomersView.jsx';
-import ReportsView from '../../../components/ReportsView.jsx';
-import SalesProductionStatusView from '../../../components/SalesProductionStatusView.jsx';
-import DailyTaskView from '../../../components/DailyTaskView.jsx';
-import CustomerComplaintManagement from '../../../components/CustomerComplaintManagement.jsx';
-import CreateOrder from '../../../components/CreateOrder.jsx';
-import Customer360View from '../../../components/Customer360View';
+const EditSample = dynamic(() => import('../../../components/EditSample.jsx'), { ssr: false });
+const CreateSample = dynamic(() => import('../../../components/CreateSample.jsx'), { ssr: false });
+const LeadsView = dynamic(() => import('../../../components/LeadsView.jsx'), { ssr: false });
+const CreateLead = dynamic(() => import('../../../components/CreateLead.jsx'), { ssr: false });
+const SamplesView = dynamic(() => import('../../../components/SamplesView.jsx'), { ssr: false });
+const QuotationsView = dynamic(() => import('../../../components/QuotationsView.jsx'), { ssr: false });
+const CreateQuotation = dynamic(() => import('../../../components/CreateQuotation.jsx'), { ssr: false });
+const OrdersView = dynamic(() => import('../../../components/OrdersView.jsx'), { ssr: false });
+const PaymentsView = dynamic(() => import('../../../components/PaymentsView.jsx'), { ssr: false });
+const PaymentFollowupERPView = dynamic(() => import('../../../components/PaymentFollowupERPView.jsx'), { ssr: false });
+const PaymentHistoryView = dynamic(() => import('../../../components/PaymentHistoryView.jsx'), { ssr: false });
+const CreatePayment = dynamic(() => import('../../../components/CreatePayment.jsx'), { ssr: false });
+const CustomersView = dynamic(() => import('../../../components/CustomersView.jsx'), { ssr: false });
+const ReportsView = dynamic(() => import('../../../components/ReportsView.jsx'), { ssr: false });
+const SalesProductionStatusView = dynamic(() => import('../../../components/SalesProductionStatusView.jsx'), { ssr: false });
+const DailyTaskView = dynamic(() => import('../../../components/DailyTaskView.jsx'), { ssr: false });
+const CustomerComplaintManagement = dynamic(() => import('../../../components/CustomerComplaintManagement.jsx'), { ssr: false });
+const CreateOrder = dynamic(() => import('../../../components/CreateOrder.jsx'), { ssr: false });
+const Customer360View = dynamic(() => import('../../../components/Customer360View'), { ssr: false });
 import O2PWorkflowBanner from '../../../shared/components/O2PWorkflowBanner';
 import { useO2PWorkflow } from '../../../shared/hooks/useO2PWorkflow';
 

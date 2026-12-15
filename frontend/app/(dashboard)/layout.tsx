@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, Suspense, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter, usePathname } from 'next/navigation';
 import Image from 'next/image';
 import Sidebar from '@/components/Sidebar';
@@ -13,7 +14,10 @@ import { useBadgeStore } from '@/store/badgeStore';
 import { useSearchStore } from '@/store/searchStore';
 import { ERPProvider } from '@/shared/context/ERPContext';
 import { NotificationProvider } from '@/shared/context/NotificationContext';
-import MockDataSeeder from '@/components/MockDataSeeder';
+const MockDataSeeder =
+  process.env.NODE_ENV === 'development'
+    ? dynamic(() => import('@/components/MockDataSeeder'), { ssr: false })
+    : () => null;
 import { getNavigationForPath, getModuleKeyFromPath } from '@/config/navigationHelpers';
 import AuthGuard from '@/shared/components/AuthGuard';
 import MandatoryPermissionsModal from '@/components/MandatoryPermissionsModal';

@@ -245,8 +245,8 @@ export class SuperAdminService implements OnApplicationBootstrap {
       pendingSalaryCount,
       pendingDownloadCount,
       pendingCreditCount,
-    ] = (await (Promise.all([
-      this.prisma.salesOrder
+    ] = (await (this.runBatched<any>([
+      () => this.prisma.salesOrder
         .findMany({
           where: {
             deletedAt: null,
@@ -293,7 +293,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.salesOrder
+      () => this.prisma.salesOrder
         .findMany({
           where: {
             deletedAt: null,
@@ -303,7 +303,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { status: true, totalAmount: true, subtotal: true },
         })
         .catch(() => []),
-      this.prisma.salesOrder
+      () => this.prisma.salesOrder
         .findMany({
           where: {
             deletedAt: null,
@@ -313,7 +313,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { totalAmount: true, subtotal: true },
         })
         .catch(() => []),
-      this.prisma.salesOrder
+      () => this.prisma.salesOrder
         .findMany({
           where: {
             deletedAt: null,
@@ -323,7 +323,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { totalAmount: true, subtotal: true },
         })
         .catch(() => []),
-      this.prisma.customerPayment
+      () => this.prisma.customerPayment
         .findMany({
           where: {
             status: { in: ['VERIFIED'] },
@@ -333,7 +333,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { amount: true, receivedAt: true },
         })
         .catch(() => []),
-      this.prisma.expense
+      () => this.prisma.expense
         .findMany({
           where: {
             status: { in: ['APPROVED', 'PENDING_HR', 'PENDING_SUPER_ADMIN'] },
@@ -342,7 +342,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { amount: true, expenseName: true, expenseDate: true, employeeId: true },
         })
         .catch(() => []),
-      this.prisma.financeExpense
+      () => this.prisma.financeExpense
         .findMany({
           where: {
             expenseDate: { gte: fromDate, lte: toDate },
@@ -355,7 +355,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.expenseClaim
+      () => this.prisma.expenseClaim
         .findMany({
           where: {
             status: { in: ['APPROVED', 'PAID', 'PENDING_FINANCE', 'PENDING_SUPERADMIN', 'PENDING_HR'] as any },
@@ -364,7 +364,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { amount: true, expenseName: true, expenseDate: true, employeeId: true },
         })
         .catch(() => []),
-      this.prisma.dispatch
+      () => this.prisma.dispatch
         .findMany({
           where: {
             createdAt: { gte: fromDate, lte: toDate },
@@ -378,7 +378,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.dispatch
+      () => this.prisma.dispatch
         .findMany({
           where: {
             createdAt: { gte: todayStart, lte: todayEnd },
@@ -390,13 +390,13 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.productionDailyReport
+      () => this.prisma.productionDailyReport
         .findMany({
           where: { reportDate: { gte: todayStart, lte: todayEnd } },
           select: { reportDate: true, totalSets: true, totalCovers: true },
         })
         .catch(() => []),
-      this.prisma.productionTarget
+      () => this.prisma.productionTarget
         .findMany({
           where: {
             status: 'ACTIVE',
@@ -407,7 +407,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
         })
         .catch(() => []),
       // Only fetch products that actually define a minimumStock threshold (avoids scanning 8,862 rows!)
-      this.prisma.product
+      () => this.prisma.product
         .findMany({
           where: { isActive: true, minimumStock: { gt: 0 } },
           select: {
@@ -419,7 +419,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.employee
+      () => this.prisma.employee
         .findMany({
           where: { status: { not: 'TERMINATED' } },
           select: {
@@ -429,13 +429,13 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.department
+      () => this.prisma.department
         .findMany({
           where: { isActive: true },
           select: { name: true },
         })
         .catch(() => []),
-      this.prisma.salesReturn
+      () => this.prisma.salesReturn
         .findMany({
           where: {
             createdAt: { gte: fromDate, lte: toDate },
@@ -444,7 +444,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { creditNotes: true },
         })
         .catch(() => []),
-      this.prisma.replacementOrder
+      () => this.prisma.replacementOrder
         .findMany({
           where: {
             createdAt: { gte: fromDate, lte: toDate },
@@ -455,19 +455,19 @@ export class SuperAdminService implements OnApplicationBootstrap {
           select: { commercialValue: true },
         })
         .catch(() => []),
-      this.prisma.branch
+      () => this.prisma.branch
         .findMany({
           where: { deletedAt: null },
           select: { id: true, name: true },
         })
         .catch(() => []),
-      this.prisma.rawMaterial
+      () => this.prisma.rawMaterial
         .findMany({
           where: { isActive: true, minimumStock: { gt: 0 } },
           select: { name: true, unit: true, minimumStock: true },
         })
         .catch(() => []),
-      fromDate > fourMonthStart
+      () => (fromDate > fourMonthStart
         ? this.prisma.salesOrder
             .findMany({
               where: {
@@ -478,8 +478,8 @@ export class SuperAdminService implements OnApplicationBootstrap {
               select: { status: true, totalAmount: true, subtotal: true, createdAt: true },
             })
             .catch(() => [])
-        : Promise.resolve(null),
-      fromDate > fourMonthStart
+        : Promise.resolve(null)),
+      () => (fromDate > fourMonthStart
         ? this.prisma.customerPayment
             .findMany({
               where: {
@@ -490,14 +490,14 @@ export class SuperAdminService implements OnApplicationBootstrap {
               select: { amount: true, receivedAt: true },
             })
             .catch(() => [])
-        : Promise.resolve(null),
-      this.prisma.productionDailyReport
+        : Promise.resolve(null)),
+      () => this.prisma.productionDailyReport
         .findMany({
           where: { reportDate: { gte: fourMonthStart, lte: now } },
           select: { reportDate: true, totalSets: true, totalCovers: true },
         })
         .catch(() => []),
-      this.prisma.salesOrder
+      () => this.prisma.salesOrder
         .findMany({
           where: {
             deletedAt: null,
@@ -536,7 +536,7 @@ export class SuperAdminService implements OnApplicationBootstrap {
           },
         })
         .catch(() => []),
-      this.prisma.purchaseOrder
+      () => this.prisma.purchaseOrder
         .findMany({
           where: { status: 'PENDING_SUPER_ADMIN_APPROVAL' },
           select: {
@@ -551,24 +551,24 @@ export class SuperAdminService implements OnApplicationBootstrap {
           take: 10,
         })
         .catch(() => []),
-      this.prisma.payrollRecord
+      () => this.prisma.payrollRecord
         .count({
           where: {
             status: { in: ['PENDING_SUPER_ADMIN_APPROVAL', 'ON_HOLD'] as any },
           },
         })
         .catch(() => 0),
-      this.prisma.salesDownloadRequest
+      () => this.prisma.salesDownloadRequest
         .count({
           where: { status: 'PENDING' },
         })
         .catch(() => 0),
-      this.prisma.salesOrderCreditReview
+      () => this.prisma.salesOrderCreditReview
         .count({
           where: { result: 'HOLD', approvedById: null },
         })
         .catch(() => 0),
-    ]) as any)) as any[];
+    ], 4) as any)) as any[];
 
     const products = productsWithMinStock;
     // Combine Legacy Expense + Employee ExpenseClaim + FinanceExpense so Total Business Expense is accurate

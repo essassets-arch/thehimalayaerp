@@ -11,7 +11,15 @@ const nextConfig: NextConfig = {
   output: "standalone",
   outputFileTracingRoot: path.resolve(__dirname),
   experimental: {
-    optimizePackageImports: ['lucide-react', 'recharts', 'date-fns', '@tanstack/react-table'],
+    optimizePackageImports: [
+      'lucide-react',
+      'recharts',
+      'date-fns',
+      '@tanstack/react-table',
+      'framer-motion',
+      'sweetalert2',
+      'sonner',
+    ],
   },
   turbopack: {
     root: path.resolve(__dirname),

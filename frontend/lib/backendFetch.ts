@@ -197,13 +197,27 @@ async function performBackendFetch<T = unknown>(
   return (envelope?.data ?? envelope) as T;
 }
 
+const NON_INVALIDATING_TELEMETRY_SEGMENTS = [
+  '/location',
+  '/heartbeat',
+  '/live-map',
+  '/active-sessions',
+  '/notifications',
+  '/auth/',
+  '/audit-logs',
+];
+
 export function backendFetch<T = unknown>(
   url: string,
   opts: BackendFetchInit = {},
 ): Promise<T> {
   const method = opts.method || 'GET';
   if (method !== 'GET') {
-    readCache.clear();
+    const lowerUrl = url.toLowerCase();
+    const skipClear = NON_INVALIDATING_TELEMETRY_SEGMENTS.some((seg) => lowerUrl.includes(seg));
+    if (!skipClear) {
+      readCache.clear();
+    }
     return performBackendFetch<T>(url, opts);
   }
 
