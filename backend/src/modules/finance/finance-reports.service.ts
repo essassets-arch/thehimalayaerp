@@ -46,9 +46,10 @@ export class FinanceReportsService {
     try {
       orders = await this.prisma.salesOrder.findMany({
         where: {
+          deletedAt: null,
           status: { in: ['CONFIRMED', 'COMPLETED', 'READY_FOR_DISPATCH'] },
           createdAt: { gte: from, lte: to },
-          ...(companyId && { companyId }),
+          ...(companyId && { customer: { companyId } }),
         },
       });
     } catch {
