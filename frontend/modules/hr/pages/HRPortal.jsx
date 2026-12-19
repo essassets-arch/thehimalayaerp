@@ -69,8 +69,10 @@ export default function HRPortal() {
   };
 
   useEffect(() => {
-    loadEmployees();
-  }, []);
+    if (view !== 'dashboard' && view !== 'employees' && dbEmployees.length === 0) {
+      loadEmployees();
+    }
+  }, [view, dbEmployees.length]);
 
   const employees = useMemo(() => {
     if (dbEmployees.length > 0) {
@@ -153,6 +155,10 @@ export default function HRPortal() {
         }
       }
 
+      if (allEmps.length > 0 && !globalSearch) {
+        setDbEmployees(allEmps);
+      }
+
       if (merged.length > 0) {
         setDirectoryEmployees(merged);
       } else if (payrollData.length > 0) {
@@ -167,7 +173,11 @@ export default function HRPortal() {
   };
 
   useEffect(() => {
-    loadDirectory();
+    if (view !== 'dashboard' && view !== 'employees') return;
+    const timer = setTimeout(() => {
+      loadDirectory();
+    }, globalSearch ? 250 : 0);
+    return () => clearTimeout(timer);
   }, [view, globalSearch]);
 
   const leaves = state.leaves || [];

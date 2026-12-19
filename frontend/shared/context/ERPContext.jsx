@@ -1106,18 +1106,47 @@ export const ERPProvider = ({ children }) => {
   const shouldLoadQuotations = Boolean(currentUser) && (isSalesOrAdmin || hasPermission(currentUser, 'crm.quotations.read'));
 
   useEffect(() => {
-    // Only preload heavy CRM/Sales collections (500 orders, quotations, leads, customers, samples)
-    // when actually viewing Sales/CRM/Orders routes — prevents 5+ unused heavy fetches on
-    // Super Admin, Plant Head, HR, Finance, Dispatch, and Back Office pages.
+    // Only preload the specific Sales/CRM collections needed by the active route
+    // so pages like /sales/orders or /sales/payment-followup don't burst all 5 heavy endpoints.
     const currentPath = typeof window !== 'undefined' ? window.location.pathname : '';
     if (!isSalesCrmRoute(currentPath)) {
       return;
     }
-    if (shouldLoadSalesOrders && (salesOrdersUserKey !== salesUserKey || salesOrders.length === 0)) loadSalesOrders().catch(e => console.warn('Skipping salesOrders:', e.message));
-    if (shouldLoadLeads && leads.length === 0) loadLeads().catch(e => console.warn('Skipping leads:', e.message));
-    if (shouldLoadCustomers && customers.length === 0) loadCustomers().catch(e => console.warn('Skipping customers:', e.message));
-    if (isSalesOrAdmin && samples.length === 0) loadSamples().catch(e => console.warn('Skipping samples:', e.message));
-    if (shouldLoadQuotations && quotations.length === 0) loadQuotations().catch(e => console.warn('Skipping quotations:', e.message));
+    const pathLower = currentPath.toLowerCase();
+    const isBroadSalesView =
+      pathLower === '/sales' ||
+      pathLower === '/supersales' ||
+      pathLower.includes('/dashboard') ||
+      pathLower.includes('/reports') ||
+      pathLower.includes('/daily-task');
+    const needsOrders =
+      isBroadSalesView ||
+      pathLower.includes('/orders') ||
+      pathLower.includes('/customers') ||
+      pathLower.includes('/payment') ||
+      pathLower.includes('/create-payment');
+    const needsLeads =
+      isBroadSalesView ||
+      pathLower.includes('/leads') ||
+      pathLower.includes('/quotations/create');
+    const needsCustomers =
+      isBroadSalesView ||
+      pathLower.includes('/customers') ||
+      pathLower.includes('/leads') ||
+      pathLower.includes('/orders') ||
+      pathLower.includes('/quotations') ||
+      pathLower.includes('/create-payment');
+    const needsSamples = isBroadSalesView || pathLower.includes('/samples');
+    const needsQuotations =
+      isBroadSalesView ||
+      pathLower.includes('/quotations') ||
+      pathLower.includes('/orders/create');
+
+    if (needsOrders && shouldLoadSalesOrders && (salesOrdersUserKey !== salesUserKey || salesOrders.length === 0)) loadSalesOrders().catch(e => console.warn('Skipping salesOrders:', e.message));
+    if (needsLeads && shouldLoadLeads && leads.length === 0) loadLeads().catch(e => console.warn('Skipping leads:', e.message));
+    if (needsCustomers && shouldLoadCustomers && customers.length === 0) loadCustomers().catch(e => console.warn('Skipping customers:', e.message));
+    if (needsSamples && isSalesOrAdmin && samples.length === 0) loadSamples().catch(e => console.warn('Skipping samples:', e.message));
+    if (needsQuotations && shouldLoadQuotations && quotations.length === 0) loadQuotations().catch(e => console.warn('Skipping quotations:', e.message));
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [salesUserKey, shouldLoadSalesOrders, shouldLoadLeads, shouldLoadCustomers, isSalesOrAdmin, shouldLoadQuotations]);
 

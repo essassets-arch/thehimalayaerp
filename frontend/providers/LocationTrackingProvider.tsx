@@ -618,14 +618,20 @@ export const LocationTrackingProvider: React.FC<{ children: React.ReactNode }> =
     const heartbeatTimer = setInterval(sendHeartbeat, HEARTBEAT_INTERVAL_MS);
 
     // 4. Instant wake / focus / online recovery so unlocking phone immediately pushes fresh GPS + flushes offline queue
+    let lastResumeSyncAt = 0;
     const handleVisibilityResume = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
-        sendHeartbeat();
-        void captureImmediateFix(true);
-        void flushOfflineQueue();
-      }
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 3000) return;
+      lastResumeSyncAt = now;
+      sendHeartbeat();
+      void captureImmediateFix(true);
+      void flushOfflineQueue();
     };
     const handleOnlineRecovery = () => {
+      const now = Date.now();
+      if (now - lastResumeSyncAt < 3000) return;
+      lastResumeSyncAt = now;
       sendHeartbeat();
       void flushOfflineQueue();
       void captureImmediateFix(true);

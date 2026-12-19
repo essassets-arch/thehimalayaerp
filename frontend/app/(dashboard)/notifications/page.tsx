@@ -189,7 +189,7 @@ export default function NotificationsPage() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <button
             type="button"
-            onClick={() => fetchNotifications()}
+            onClick={() => fetchNotifications({ force: true })}
             disabled={isLoading}
             style={{
               display: 'flex',

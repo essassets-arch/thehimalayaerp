@@ -420,10 +420,13 @@ export default function PlantHeadPortal({ overrideView } = {}) {
   const [directFinishedGoods, setDirectFinishedGoods] = useState([]);
   const [directQCFailures, setDirectQCFailures] = useState([]);
   const [backendUsersMap, setBackendUsersMap] = useState({});
+  const usersMapRequestedRef = useRef(false);
 
-  // Only fetch full user list on views that need it (incoming-orders & planning already include salesExecutive from backend)
+  // Only fetch full user list once on views that need it (incoming-orders & planning already include salesExecutive from backend)
   useEffect(() => {
     if (currentView === 'incoming-orders' || currentView === 'planning') return;
+    if (usersMapRequestedRef.current || Object.keys(backendUsersMap).length > 0) return;
+    usersMapRequestedRef.current = true;
     backendFetch('/api/backend/users')
       .then(res => {
         const list = Array.isArray(res) ? res : (res?.data || []);
@@ -437,7 +440,7 @@ export default function PlantHeadPortal({ overrideView } = {}) {
         }
       })
       .catch(() => { });
-  }, [currentView]);
+  }, [currentView, backendUsersMap]);
 
   useEffect(() => {
     if (currentView === 'raw-inventory') {

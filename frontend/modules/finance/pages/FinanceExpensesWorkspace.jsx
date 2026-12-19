@@ -853,8 +853,8 @@ export default function FinanceExpensesWorkspace() {
     return cat ? (cat.headers || []).filter((h) => h.isActive) : [];
   }, [categories, formData.categoryId]);
 
-  // Fetch Expenses, Summary & Breakdown
-  const fetchData = useCallback(async () => {
+  // Fetch Expenses list (re-runs on pagination / limit / filters)
+  const fetchExpenseList = useCallback(async () => {
     setIsLoadingData(true);
     try {
       const queryParams = {
@@ -869,32 +869,13 @@ export default function FinanceExpensesWorkspace() {
         search: searchQuery || undefined,
       };
 
-      const [expRes, sumRes, breakdownRes] = await Promise.all([
-        financeExpenseService.getExpenses(queryParams),
-        financeExpenseService.getSummary(queryParams),
-        financeExpenseService.getCategoryBreakdown(queryParams),
-      ]);
-
+      const expRes = await financeExpenseService.getExpenses(queryParams);
       const expList = expRes?.data || (Array.isArray(expRes) ? expRes : []);
       setExpenses(expList);
       setTotalCount(expRes?.total || expList.length);
       setTotalPages(expRes?.totalPages || 1);
-
-      if (sumRes) {
-        setSummary({
-          totalExpenses: Number(sumRes.totalExpenses || 0),
-          thisMonth: Number(sumRes.thisMonth || 0),
-          totalEntries: Number(sumRes.totalEntries || 0),
-          topCategory: sumRes.topCategory || null,
-        });
-      }
-
-      if (breakdownRes) {
-        setCategoryBreakdown(breakdownRes.breakdown || []);
-        setChartData(breakdownRes.chartData || []);
-      }
     } catch (err) {
-      console.error('Failed to load finance expense data:', err);
+      console.error('Failed to load finance expense list:', err);
     } finally {
       setIsLoadingData(false);
     }
@@ -910,9 +891,61 @@ export default function FinanceExpensesWorkspace() {
     searchQuery,
   ]);
 
+  // Fetch Summary & Breakdown only when filters change (not on page/limit navigation)
+  const fetchExpenseMetrics = useCallback(async () => {
+    try {
+      const queryParams = {
+        datePreset,
+        dateFrom: datePreset === 'custom' ? customFrom : undefined,
+        dateTo: datePreset === 'custom' ? customTo : undefined,
+        categoryId: selectedCategory || undefined,
+        headerId: selectedHeader || undefined,
+        paymentMethod: paymentMethodFilter || undefined,
+        search: searchQuery || undefined,
+      };
+
+      const [sumRes, breakdownRes] = await Promise.all([
+        financeExpenseService.getSummary(queryParams),
+        financeExpenseService.getCategoryBreakdown(queryParams),
+      ]);
+
+      if (sumRes) {
+        setSummary({
+          totalExpenses: Number(sumRes.totalExpenses || 0),
+          thisMonth: Number(sumRes.thisMonth || 0),
+          totalEntries: Number(sumRes.totalEntries || 0),
+          topCategory: sumRes.topCategory || null,
+        });
+      }
+
+      if (breakdownRes) {
+        setCategoryBreakdown(breakdownRes.breakdown || []);
+        setChartData(breakdownRes.chartData || []);
+      }
+    } catch (err) {
+      console.error('Failed to load finance expense metrics:', err);
+    }
+  }, [
+    datePreset,
+    customFrom,
+    customTo,
+    selectedCategory,
+    selectedHeader,
+    paymentMethodFilter,
+    searchQuery,
+  ]);
+
+  const fetchData = useCallback(async () => {
+    await Promise.all([fetchExpenseList(), fetchExpenseMetrics()]);
+  }, [fetchExpenseList, fetchExpenseMetrics]);
+
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    fetchExpenseList();
+  }, [fetchExpenseList]);
+
+  useEffect(() => {
+    fetchExpenseMetrics();
+  }, [fetchExpenseMetrics]);
 
   // Open Create Modal
   const handleOpenCreateModal = () => {

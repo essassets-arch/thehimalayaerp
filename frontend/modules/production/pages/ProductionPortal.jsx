@@ -837,7 +837,9 @@ export default function ProductionPortal() {
 
 
   useEffect(() => {
-    fetchTargetAchievement();
+    if (view === 'dashboard') {
+      fetchTargetAchievement();
+    }
   }, [view]);
   const [testingEntries, setTestingEntries] = useState([]);
   const [rejectionEntries, setRejectionEntries] = useState([]);
@@ -887,7 +889,13 @@ export default function ProductionPortal() {
   };
 
   useEffect(() => {
-    syncData();
+    const storeBackedViews = ['dashboard', 'work-orders', 'production-work', 'material-requests', 'floor', 'rework', 'reports'];
+    if (storeBackedViews.includes(view)) {
+      syncData();
+    }
+  }, [view, syncData]);
+
+  useEffect(() => {
     if (view === 'dashboard') {
       fetchStats();
       fetchGlobalSummary();
@@ -899,7 +907,7 @@ export default function ProductionPortal() {
     } else if (view === 'reports') {
       fetchGlobalSummary();
     }
-  }, [view, syncData, fetchMachines]);
+  }, [view, fetchMachines]);
 
   const handleEditReturnedRequest = (row) => {
     const allItems = [

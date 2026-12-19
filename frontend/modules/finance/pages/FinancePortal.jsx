@@ -165,6 +165,34 @@ export default function FinancePortal({ initialView, forceView }) {
   const nextSearchParams = useSearchParams();
   const pathSlug = pathname ? pathname.split('/').filter(Boolean).pop() : null;
   const params = __nextParams || {};
+  const activeRouteView = (() => {
+    let computed =
+      forceView ||
+      initialView ||
+      params.view ||
+      params['*'] ||
+      (params.slug && params.slug[0]) ||
+      (pathSlug === 'reports' ? 'reports' : pathSlug === 'finance' ? 'dashboard' : pathSlug) ||
+      'dashboard';
+    if (computed && typeof computed === 'string' && computed.endsWith('/')) {
+      computed = computed.slice(0, -1);
+    }
+    return computed || 'dashboard';
+  })();
+  const isPOQueueView = [
+    'po-requests',
+    'pending-requests',
+    'create-po',
+    'draft-pos',
+    'pending-approval',
+    'approved-pos',
+    'all-pos',
+    'verify-close',
+    'partial-delivery',
+  ].includes(activeRouteView);
+  const isFinanceLegacySyncView =
+    isPOQueueView ||
+    ['reports', 'invoices', 'ledger', 'receivables', 'history', 'history-ledger'].includes(activeRouteView);
   const navigate = useRouter();
   const location = { pathname, search: "" };
   const {
@@ -203,10 +231,15 @@ export default function FinancePortal({ initialView, forceView }) {
   const [isMounted, setIsMounted] = useState(false);
   useEffect(() => {
     setIsMounted(true);
-    // Reload persisted procurement records whenever the Finance workspace is
-    // opened, rather than relying on the previous page's in-memory state.
-    void syncData();
   }, []);
+
+  useEffect(() => {
+    // Only reload legacy/procurement store data on views that consume it;
+    // self-managed routes (ready-for-dispatch, daily-tasks, payment-verification,
+    // monthly-sales-collection, expenses, dashboard, etc.) fetch their own live data.
+    if (!isFinanceLegacySyncView) return;
+    void syncData();
+  }, [activeRouteView, isFinanceLegacySyncView]);
 
   // Approved PO Manual Placement State
   const [selectedApprovedPO, setSelectedApprovedPO] = useState(null);
@@ -300,8 +333,10 @@ export default function FinancePortal({ initialView, forceView }) {
   };
 
   useEffect(() => {
-    fetchFinanceReports();
-  }, [finDateFrom, finDateTo]);
+    if (activeRouteView === 'reports') {
+      fetchFinanceReports();
+    }
+  }, [activeRouteView, finDateFrom, finDateTo]);
 
   const tabParam = nextSearchParams?.get('tab');
 
@@ -332,8 +367,11 @@ export default function FinancePortal({ initialView, forceView }) {
   };
 
   // Finance may be opened in a different browser session from Plant Head, so
-  // load the approval queue directly instead of relying solely on shared state.
+  // load the approval queue directly only when viewing PO creation/indent queues.
   useEffect(() => {
+    if (!['po-requests', 'pending-requests', 'create-po'].includes(activeRouteView)) {
+      return;
+    }
     let active = true;
     purchaseIndentService.eligibleForPO({ limit: 100 })
       // Allows the queue to continue working while a development backend is
@@ -345,12 +383,16 @@ export default function FinancePortal({ initialView, forceView }) {
       })
       .catch((error) => console.warn('Unable to load approved indents:', error));
     return () => { active = false; };
-  }, []);
+  }, [activeRouteView]);
 
   useEffect(() => {
+    if (!isPOQueueView) return;
+    const poListTabs = ['Pending Requests', 'Draft POs', 'Pending Approval', 'Approved POs', 'All POs', 'Closed POs', 'History'];
+    if (activeRouteView === 'po-requests' && !poListTabs.includes(activeTab)) {
+      return;
+    }
     void refreshPurchaseOrders();
-    void syncData();
-  }, [activeTab]);
+  }, [isPOQueueView, activeRouteView, activeTab]);
 
   const resolveIndentDisplayId = useCallback((rowOrId, purchaseIndentObj) => {
     if (!rowOrId && !purchaseIndentObj) return 'N/A';
@@ -420,8 +462,12 @@ export default function FinancePortal({ initialView, forceView }) {
   };
 
   useEffect(() => {
+    const needsCreatePOVendors =
+      activeRouteView === 'create-po' ||
+      (activeRouteView === 'po-requests' && activeTab === 'Create PO');
+    if (!needsCreatePOVendors || vendors.length > 0) return;
     fetchVendors();
-  }, [activeTab]);
+  }, [activeRouteView, activeTab, vendors.length]);
 
 
   // Expense fields
@@ -445,12 +491,7 @@ export default function FinancePortal({ initialView, forceView }) {
   const [ledgerTab, setLedgerTab] = useState('General Ledger');
   const [settingsTab, setSettingsTab] = useState('GST Settings');
 
-  const wildcardValue = params['*'];
-  let computedView = forceView || initialView || params.view || wildcardValue || (params.slug && params.slug[0]) || (pathSlug === 'reports' ? 'reports' : (pathSlug === 'finance' ? 'dashboard' : pathSlug)) || 'dashboard';
-  if (computedView && computedView.endsWith('/')) {
-    computedView = computedView.slice(0, -1);
-  }
-  const view = computedView || 'dashboard';
+  const view = activeRouteView;
   const currentView = view;
 
   useEffect(() => {

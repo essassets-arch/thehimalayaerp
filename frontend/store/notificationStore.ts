@@ -24,7 +24,7 @@ interface NotificationState {
   totalCount: number;
   isLoading: boolean;
   isMarkingAllRead: boolean;
-  fetchNotifications: () => Promise<void>;
+  fetchNotifications: (opts?: { force?: boolean } | unknown) => Promise<void>;
   fetchUnreadCount: () => Promise<void>;
   markAsRead: (id: string) => Promise<void>;
   markAllAsRead: () => Promise<void>;
@@ -59,6 +59,10 @@ const getStoredUser = () => {
   return null;
 };
 
+const NOTIFICATIONS_COOLDOWN_MS = 15_000;
+let inflightNotificationsFetch: Promise<void> | null = null;
+let lastNotificationsFetchedAt = 0;
+
 export const useNotificationStore = create<NotificationState>((set, get) => ({
   toasts: [],
   notifications: [],
@@ -68,6 +72,8 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
   isMarkingAllRead: false,
 
   clearNotifications: () => {
+    inflightNotificationsFetch = null;
+    lastNotificationsFetchedAt = 0;
     set({
       notifications: [],
       unreadCount: 0,
@@ -77,20 +83,31 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     });
   },
 
-  fetchNotifications: async () => {
-    set({ isLoading: true });
-    try {
-      const token = getStoreToken();
-      if (!token) {
-        set({ notifications: [], unreadCount: 0, totalCount: 0, isLoading: false });
+  fetchNotifications: async (opts) => {
+    const force = Boolean(opts && typeof opts === 'object' && 'force' in opts && (opts as { force?: boolean }).force === true);
+    if (!force) {
+      if (inflightNotificationsFetch) {
+        return inflightNotificationsFetch;
+      }
+      if (lastNotificationsFetchedAt > 0 && Date.now() - lastNotificationsFetchedAt < NOTIFICATIONS_COOLDOWN_MS) {
         return;
       }
+    }
 
-      const res = await fetch('/api/backend/notifications?limit=20', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
+    const token = getStoreToken();
+    if (!token) {
+      set({ notifications: [], unreadCount: 0, totalCount: 0, isLoading: false });
+      return;
+    }
+
+    const runFetch = (async () => {
+      set({ isLoading: true });
+      try {
+        const res = await fetch('/api/backend/notifications?limit=20', {
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        });
 
       if (res.ok) {
         const json = await res.json();
@@ -148,13 +165,20 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
           totalCount: filteredItems.length,
           isLoading: false,
         });
+        lastNotificationsFetchedAt = Date.now();
       } else {
         set({ isLoading: false });
       }
-    } catch (err) {
-      console.warn('[NotificationStore] Fetch failed:', err);
-      set({ isLoading: false });
-    }
+      } catch (err) {
+        console.warn('[NotificationStore] Fetch failed:', err);
+        set({ isLoading: false });
+      } finally {
+        inflightNotificationsFetch = null;
+      }
+    })();
+
+    inflightNotificationsFetch = runFetch;
+    return runFetch;
   },
 
   fetchUnreadCount: async () => {
@@ -202,7 +226,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
     } catch (err) {
       console.warn('[NotificationStore] Mark read failed:', err);
       // Re-sync with backend
-      get().fetchNotifications();
+      get().fetchNotifications({ force: true });
     }
   },
 
@@ -226,7 +250,7 @@ export const useNotificationStore = create<NotificationState>((set, get) => ({
       }
     } catch (err) {
       console.warn('[NotificationStore] Mark all read failed:', err);
-      get().fetchNotifications();
+      get().fetchNotifications({ force: true });
     } finally {
       set({ isMarkingAllRead: false });
     }

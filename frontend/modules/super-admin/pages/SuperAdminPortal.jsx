@@ -141,7 +141,21 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
   const { confirm, ConfirmDialogComponent } = useConfirm();
   const { isLoading: isAdminLoading, withLoading } = useLoading();
   const { notifications = [] } = useNotifications() || {};
-  const { data: adminData, loading: adminLoading, refetch: refetchAdminData } = useSuperAdminData();
+  const isSelfManagedSuperAdminView = [
+    'daily-reports',
+    'reports',
+    'live-map',
+    'active-sessions',
+    'inventory-analytics',
+    'backoffice-report',
+    'database-backups',
+    'download-approvals',
+    'expense-management',
+    'profile',
+  ].includes(view);
+  const { data: adminData, loading: adminLoading, refetch: refetchAdminData } = useSuperAdminData({
+    enabled: !isSelfManagedSuperAdminView,
+  });
   const [deptEmployee, setDeptEmployee] = useState(null);
 
   const [shiftPolicies, setShiftPolicies] = useState({
@@ -171,9 +185,13 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
     }
   };
 
+  const policiesLoadedRef = useRef(false);
   useEffect(() => {
+    if (!['settings', 'attendance', 'hr', 'shifts'].includes(view)) return;
+    if (policiesLoadedRef.current) return;
+    policiesLoadedRef.current = true;
     loadPoliciesFromDB();
-  }, []);
+  }, [view]);
 
   useEffect(() => {
     const handleStorageChange = () => {
@@ -317,14 +335,9 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
   }, []);
 
   useEffect(() => {
-    if (view === 'products') {
+    if (view === 'products' || view === 'categories') {
       fetchRealCatalogCategories();
-      return;
     }
-    const timer = setTimeout(() => {
-      fetchRealCatalogCategories();
-    }, 2500);
-    return () => clearTimeout(timer);
   }, [view, fetchRealCatalogCategories]);
 
   const [productsList, setProductsList] = useState([]);
@@ -631,8 +644,10 @@ export default function SuperAdminPortal({ initialView, forceView } = {}) {
   }, []);
 
   useEffect(() => {
-    loadLiveUsers();
-  }, [loadLiveUsers]);
+    if (Array.isArray(adminData?.users) && adminData.users.length > 0) {
+      setBackendUsers(adminData.users);
+    }
+  }, [adminData?.users]);
 
   const isAdminPortal = typeof window !== 'undefined' ? window.location.pathname.startsWith('/admin') : false;
   const orders = isAdminPortal ? (state.adminDirectOrders || []) : (state.sales?.orders || []);

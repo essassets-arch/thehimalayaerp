@@ -49,14 +49,57 @@ function isPlaceholderCustomerName(name: string | null | undefined): boolean {
   ].includes(n);
 }
 
-/** Dynamic reminder feed and CRUD operations used by the Sales workspace. */
+function isFinanceOnlyRole(role: unknown): boolean {
+  const raw =
+    typeof role === 'object' && role !== null
+      ? (role as any).code || (role as any).name || ''
+      : role;
+  const norm = String(raw || '')
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+  if (
+    norm.includes('ADMIN') ||
+    norm.includes('SALES')
+  ) {
+    return false;
+  }
+  return (
+    norm === 'FINANCE' ||
+    norm === 'FINANCE_MANAGER' ||
+    norm === 'FINANCE_EXECUTIVE' ||
+    norm === 'ACCOUNTANT' ||
+    norm === 'FINANCE_USER' ||
+    norm.includes('FINANCE')
+  );
+}
+
+const FINANCE_REMINDER_MODULES = new Set([
+  'PAYMENT',
+  'PAYMENTFOLLOWUP',
+  'PAYMENT_FOLLOWUP',
+  'SALESORDER',
+  'ORDER',
+  'INVOICE',
+  'FINANCE',
+]);
+
+/** Dynamic reminder feed and CRUD operations used by the Sales and Finance workspaces. */
 @Controller('sales/reminders')
 @UseGuards(JwtAuthGuard, PermissionsGuard)
 export class SalesRemindersController {
   constructor(private readonly prisma: PrismaService) {}
 
   @Get('daily')
-  @RequirePermissions('sales.leads.read')
+  @RequirePermissions(
+    'sales.leads.read',
+    'finance.read',
+    'finance.payment.read',
+    'finance.payments.read',
+    'finance.reports.read',
+    'finance.invoice.read',
+    'finance.invoices.read',
+    'finance.ledger.read',
+  )
   async getDailyTasks(
     @Req() req: any,
     @Query('date') dateQuery?: string,
@@ -69,12 +112,13 @@ export class SalesRemindersController {
     const companyId = resolveTenantId(req, 'd039cfa4-e78b-4138-adfc-1b0f14cffa91');
     const scope = getFollowUpSalesScope(userId, req.user?.role);
 
-    const isFinance = moduleParam === 'Finance';
+    const isFinance = moduleParam === 'Finance' || isFinanceOnlyRole(req.user?.role);
     const isSales =
-      moduleParam === 'Sales' ||
-      moduleParam === 'SuperSales' ||
-      !moduleParam ||
-      moduleParam === 'All';
+      !isFinance &&
+      (moduleParam === 'Sales' ||
+        moduleParam === 'SuperSales' ||
+        !moduleParam ||
+        moduleParam === 'All');
 
     const moduleTypeFilter = isFinance
       ? {
@@ -371,7 +415,16 @@ export class SalesRemindersController {
   }
 
   @Get()
-  @RequirePermissions('sales.leads.read')
+  @RequirePermissions(
+    'sales.leads.read',
+    'finance.read',
+    'finance.payment.read',
+    'finance.payments.read',
+    'finance.reports.read',
+    'finance.invoice.read',
+    'finance.invoices.read',
+    'finance.ledger.read',
+  )
   async list(
     @Req() req: any,
     @Query('status') status?: string,
@@ -382,12 +435,13 @@ export class SalesRemindersController {
     const companyId = resolveTenantId(req, 'd039cfa4-e78b-4138-adfc-1b0f14cffa91');
     const scope = getFollowUpSalesScope(userId, req.user?.role);
 
-    const isFinance = moduleParam === 'Finance';
+    const isFinance = moduleParam === 'Finance' || isFinanceOnlyRole(req.user?.role);
     const isSales =
-      moduleParam === 'Sales' ||
-      moduleParam === 'SuperSales' ||
-      !moduleParam ||
-      moduleParam === 'All';
+      !isFinance &&
+      (moduleParam === 'Sales' ||
+        moduleParam === 'SuperSales' ||
+        !moduleParam ||
+        moduleParam === 'All');
 
     const moduleTypeFilter = isFinance
       ? {
@@ -487,7 +541,14 @@ export class SalesRemindersController {
   }
 
   @Post()
-  @RequirePermissions('sales.leads.update')
+  @RequirePermissions(
+    'sales.leads.update',
+    'finance.payment.update',
+    'finance.payments.update',
+    'finance.payment.create',
+    'finance.create',
+    'finance.payments.manage',
+  )
   async create(@Req() req: any, @Body() dto: any) {
     const userId =
       req.user?.sub || req.user?.id || req.user?.userId || 'SYSTEM';
@@ -591,8 +652,17 @@ export class SalesRemindersController {
   }
 
   @Get(':id')
-  @RequirePermissions('sales.leads.read')
-  async getById(@Param('id') id: string) {
+  @RequirePermissions(
+    'sales.leads.read',
+    'finance.read',
+    'finance.payment.read',
+    'finance.payments.read',
+    'finance.reports.read',
+    'finance.invoice.read',
+    'finance.invoices.read',
+    'finance.ledger.read',
+  )
+  async getById(@Param('id') id: string, @Req() req?: any) {
     let existing = await this.prisma.followUp.findUnique({ where: { id } });
     if (!existing) {
       existing = await this.prisma.followUp.findFirst({
@@ -602,6 +672,13 @@ export class SalesRemindersController {
       });
     }
     if (!existing) {
+      throw new NotFoundException('Reminder not found');
+    }
+    if (
+      req?.user &&
+      isFinanceOnlyRole(req.user.role) &&
+      !FINANCE_REMINDER_MODULES.has(String(existing.moduleType || existing.entityType || '').toUpperCase())
+    ) {
       throw new NotFoundException('Reminder not found');
     }
     return {
@@ -630,7 +707,14 @@ export class SalesRemindersController {
   }
 
   @Patch(':id')
-  @RequirePermissions('sales.leads.update')
+  @RequirePermissions(
+    'sales.leads.update',
+    'finance.payment.update',
+    'finance.payments.update',
+    'finance.payment.create',
+    'finance.create',
+    'finance.payments.manage',
+  )
   async update(@Param('id') id: string, @Req() req: any, @Body() dto: any) {
     const userId = req.user?.sub || req.user?.id || req.user?.userId;
     const companyId = resolveTenantId(req, 'd039cfa4-e78b-4138-adfc-1b0f14cffa91');
@@ -711,7 +795,14 @@ export class SalesRemindersController {
   }
 
   @Patch(':id/complete')
-  @RequirePermissions('sales.leads.update')
+  @RequirePermissions(
+    'sales.leads.update',
+    'finance.payment.update',
+    'finance.payments.update',
+    'finance.payment.create',
+    'finance.create',
+    'finance.payments.manage',
+  )
   async complete(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.sub || req.user?.id || req.user?.userId;
     const companyId = resolveTenantId(req, 'd039cfa4-e78b-4138-adfc-1b0f14cffa91');
@@ -773,7 +864,14 @@ export class SalesRemindersController {
   }
 
   @Patch(':id/dismiss')
-  @RequirePermissions('sales.leads.update')
+  @RequirePermissions(
+    'sales.leads.update',
+    'finance.payment.update',
+    'finance.payments.update',
+    'finance.payment.create',
+    'finance.create',
+    'finance.payments.manage',
+  )
   async dismiss(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.sub || req.user?.id || req.user?.userId;
     const companyId = resolveTenantId(req, 'd039cfa4-e78b-4138-adfc-1b0f14cffa91');
@@ -835,7 +933,14 @@ export class SalesRemindersController {
   }
 
   @Delete(':id')
-  @RequirePermissions('sales.leads.update')
+  @RequirePermissions(
+    'sales.leads.update',
+    'finance.payment.update',
+    'finance.payments.update',
+    'finance.payment.create',
+    'finance.create',
+    'finance.payments.manage',
+  )
   async cancel(@Param('id') id: string, @Req() req: any) {
     const userId = req.user?.sub || req.user?.id || req.user?.userId;
     const companyId = resolveTenantId(req, 'd039cfa4-e78b-4138-adfc-1b0f14cffa91');

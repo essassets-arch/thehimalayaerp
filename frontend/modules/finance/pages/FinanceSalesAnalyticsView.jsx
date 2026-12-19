@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import {
   TrendingUp, BarChart3, Users, DollarSign, Wallet, Activity, Percent,
@@ -59,6 +59,7 @@ export default function FinanceSalesAnalyticsView() {
   const [tabData, setTabData] = useState([]);
   const [tabLoading, setTabLoading] = useState(false);
   const [tabPagination, setTabPagination] = useState({ total: 0, page: 1, limit: 20, totalPages: 1 });
+  const prevSalespersonsPageRef = useRef(1);
 
   const formatLakh = (val) => {
     if (val === null || val === undefined || val === 0) return '₹0';
@@ -68,6 +69,7 @@ export default function FinanceSalesAnalyticsView() {
   };
 
   const fetchAnalyticsData = async () => {
+    prevSalespersonsPageRef.current = page;
     setLoading(true);
     try {
       const queryParams = {
@@ -156,7 +158,36 @@ export default function FinanceSalesAnalyticsView() {
 
   useEffect(() => {
     fetchAnalyticsData();
-  }, [datePreset, salespersonFilter, sortBy, sortOrder, page]);
+  }, [datePreset, customFrom, customTo, salespersonFilter, sortBy, sortOrder]);
+
+  useEffect(() => {
+    if (activeTab !== 'salespersons') {
+      prevSalespersonsPageRef.current = 1;
+      return;
+    }
+    if (page === prevSalespersonsPageRef.current) return;
+    prevSalespersonsPageRef.current = page;
+    const queryParams = {
+      datePreset,
+      from: customFrom || undefined,
+      to: customTo || undefined,
+      salespersonId: salespersonFilter || undefined,
+      search: searchQuery || undefined,
+      sortBy,
+      sortOrder,
+      page,
+      limit: 20,
+    };
+    financeSalesAnalyticsService.getSalespersons(queryParams)
+      .then((spRes) => {
+        const salespersonsData = spRes?.data?.salespersons || spRes?.salespersons;
+        if (salespersonsData) {
+          setSalespersons(salespersonsData);
+          setPagination(spRes?.data?.pagination || spRes?.pagination || { total: salespersonsData.length, page, limit: 20 });
+        }
+      })
+      .catch((err) => console.warn('Failed to fetch paginated salespersons:', err));
+  }, [activeTab, page]);
 
   useEffect(() => {
     fetchTabData();
@@ -164,9 +195,11 @@ export default function FinanceSalesAnalyticsView() {
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
-    setPage(1);
-    fetchAnalyticsData();
-    fetchTabData();
+    if (page !== 1) {
+      setPage(1);
+    } else {
+      fetchAnalyticsData();
+    }
   };
 
   const handleExportCsv = async () => {

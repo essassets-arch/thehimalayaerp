@@ -1,57 +1,50 @@
 # Himalaya ERP
 
-## Sales lifecycle acceptance status
+Enterprise Resource Planning monorepo for **Himalaya Composites & Precast Pvt. Ltd.**, powering CRM, Sales Orders, Plant Head Planning, Production, Store & Procurement, QC, Dispatch (`Dispatch 1` & `Dispatch 2`), Finance, HR/Attendance/Payroll, After-Sales Complaints/Returns, Live Field GPS Tracking, and Super Admin 72-Register Reporting.
 
-The canonical process definition is the
-[Complete Sales Order Lifecycle ERP Workflow](docs/complete-sales-order-lifecycle.md).
+## Documentation Map (ESS Standard)
+- [AGENTS.md](AGENTS.md) — Engineering boundaries & verification commands
+- [docs/00-MEMORY-MAP.md](docs/00-MEMORY-MAP.md) — Single-page module, route, schema & invariant index
+- [docs/01-SCOPE-AND-SOP.md](docs/01-SCOPE-AND-SOP.md) — Department scope, role matrix & core workflows
+- [docs/02-ARCHITECTURE-AND-DATA.md](docs/02-ARCHITECTURE-AND-DATA.md) — Backend, frontend, database, caching & deployment topology
+- [docs/03-DESIGN-AND-GEOMETRY.md](docs/03-DESIGN-AND-GEOMETRY.md) — UI layout IA, portals, client storage & PDF export rules
+- [docs/04-DECISIONS-AND-FIX-LOG.md](docs/04-DECISIONS-AND-FIX-LOG.md) — Architecture Decision Records & resolved bug ledger
+- [docs/audits/2026-12-15-project-audit.md](docs/audits/2026-12-15-project-audit.md) — Full codebase audit & score breakdown
 
-**Current status:** Specification approved; implementation and production
-acceptance pending.
+## Stack Overview
+| Layer | Technology | Entry / Notes |
+| :--- | :--- | :--- |
+| **Backend API** | NestJS 11, TypeScript, Socket.IO | `backend/src/main.ts` (`api/v1` prefix, port `4000`) |
+| **Database** | PostgreSQL 16 + Prisma ORM `5.22.0` | `backend/prisma/schema.prisma` (`168` models, `63` enums) |
+| **Frontend Web** | Next.js `15.5.20` (App Router), React `19`, Zustand, Tailwind CSS `4` | `frontend/app/` (`198` pages, port `3000` prod / `3002` dev) |
+| **Reverse Proxy & Ops** | Caddy, Docker Compose, Portainer, pgAdmin, Dozzle | `Caddyfile`, `docker-compose.yml`, `scripts/deploy-vps.sh` |
 
-The application has a connected PostgreSQL-backed Lead-to-Cash happy-path
-foundation. That validation is not production sign-off for the complete Sales
-Order lifecycle.
+## Local Development Setup
+1. Copy `.env.example` / `.env.docker.example` to `.env` (and configure PostgreSQL `DATABASE_URL` plus JWT secrets).
+2. **Backend (`cd backend`):**
+   ```bash
+   npm ci
+   npx prisma generate
+   npx prisma migrate deploy
+   npm run build
+   npm run start:dev
+   ```
+3. **Frontend (`cd frontend`):**
+   ```bash
+   npm ci
+   npm run dev
+   ```
+   Open [http://localhost:3002](http://localhost:3002).
 
-The official live implementation classification and blocker register are in
-[Sales Lifecycle Implementation Status](docs/sales-lifecycle-implementation-status.md):
-
-> **Unified Lead-to-Cash Lifecycle — Happy Path Implemented and Database
-> Validated; Complete Sales Order Lifecycle Implementation and Production
-> Acceptance Pending.**
-
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
-
-## Getting Started
-
-First, run the development server:
-
+## Production Builds & Tests
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+# Backend build & DB-free unit tests
+cd backend && npm run build
+cd backend && npx jest src/common/interceptors/http-read-cache.interceptor.spec.ts src/modules/dispatch/api-fixes.regression.spec.ts src/modules/sales-reports/sales-reports.service.spec.ts src/modules/super-admin/centralized-reports.spec.ts src/modules/super-admin/business-report-registers.spec.ts src/modules/super-admin/dispatch-analytics.spec.ts src/modules/super-admin/hr-analytics.spec.ts
+
+# Frontend production build
+cd frontend && npm run build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Deployment
+Push to `main` triggers [.github/workflows/deploy-vps.yml](.github/workflows/deploy-vps.yml), which executes `scripts/deploy-vps.sh` on the VPS (creates a pre-change `pg_dump` backup, rebuilds `backend` & `frontend`, runs `prisma migrate deploy`, and restarts containers safely).

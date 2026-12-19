@@ -11,7 +11,7 @@ function unwrapList(res) {
   return [];
 }
 
-export function useSuperAdminData() {
+export function useSuperAdminData({ enabled = true } = {}) {
   const [data, setData] = useState({
     users: [],
     employees: [],
@@ -20,7 +20,7 @@ export function useSuperAdminData() {
     companies: [],
     roles: []
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(enabled);
   const [error, setError] = useState(null);
 
   const fetchAll = async () => {
@@ -58,8 +58,12 @@ export function useSuperAdminData() {
   };
 
   useEffect(() => {
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
     fetchAll();
-  }, []);
+  }, [enabled]);
 
   return { data, loading, error, refetch: fetchAll };
 }

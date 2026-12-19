@@ -169,46 +169,64 @@ export default function HeroBanner({
   };
 
   const punchSyncErrors = useRef(0);
+  const punchSyncInflightRef = useRef(null);
+  const lastPunchSyncAtRef = useRef(0);
 
-  const syncPunchStatusFromDB = async () => {
+  const syncPunchStatusFromDB = async (forceArg = false) => {
+    const force = forceArg === true;
     if (isPunchDisabled || !user || punchSyncErrors.current >= 4) return;
-    try {
-      const response = await apiClient.get('/attendance/me/today');
-      if (response && response.success !== false) {
-        punchSyncErrors.current = 0;
-        const data = response.data || response;
-        const empCode = user.employeeId || user.id || 'EMP-001';
-        
-        const status = {
-          isPunchedIn: data.isPunchedIn || false,
-          punchInTime: data.punchInTime || null,
-          punchOutTime: data.punchOutTime || null,
-          punchInAt: data.punchInAt || null,
-          punchOutAt: data.punchOutAt || null,
-          punchInAddress: data.punchInAddress || null,
-          punchOutAddress: data.punchOutAddress || null,
-          punchInAccuracy: data.punchInAccuracy ?? null,
-          punchOutAccuracy: data.punchOutAccuracy ?? null,
-          workedSeconds: data.workedSeconds ?? null,
-          workedDuration: data.workedDuration || null,
-          lastPhoto: data.lastPhoto || null
-        };
-        setPunchStatus(status);
-        
-        const key = `himalaya_punch_status_${empCode}`;
-        localStorage.setItem(key, JSON.stringify(status));
+    if (!force) {
+      if (punchSyncInflightRef.current) {
+        return punchSyncInflightRef.current;
       }
-    } catch (e) {
-      punchSyncErrors.current += 1;
-      console.warn('[HeroBanner] Sync punch status failed (backoff active):', e?.message || e);
-      try {
-        const key = `himalaya_punch_status_${user.employeeId || user.id || 'EMP-001'}`;
-        const saved = localStorage.getItem(key);
-        if (saved) {
-          setPunchStatus(JSON.parse(saved));
-        }
-      } catch (err) {}
+      if (lastPunchSyncAtRef.current > 0 && Date.now() - lastPunchSyncAtRef.current < 15_000) {
+        return;
+      }
     }
+    const run = (async () => {
+      try {
+        const response = await apiClient.get('/attendance/me/today');
+        if (response && response.success !== false) {
+          punchSyncErrors.current = 0;
+          lastPunchSyncAtRef.current = Date.now();
+          const data = response.data || response;
+          const empCode = user.employeeId || user.id || 'EMP-001';
+          
+          const status = {
+            isPunchedIn: data.isPunchedIn || false,
+            punchInTime: data.punchInTime || null,
+            punchOutTime: data.punchOutTime || null,
+            punchInAt: data.punchInAt || null,
+            punchOutAt: data.punchOutAt || null,
+            punchInAddress: data.punchInAddress || null,
+            punchOutAddress: data.punchOutAddress || null,
+            punchInAccuracy: data.punchInAccuracy ?? null,
+            punchOutAccuracy: data.punchOutAccuracy ?? null,
+            workedSeconds: data.workedSeconds ?? null,
+            workedDuration: data.workedDuration || null,
+            lastPhoto: data.lastPhoto || null
+          };
+          setPunchStatus(status);
+          
+          const key = `himalaya_punch_status_${empCode}`;
+          localStorage.setItem(key, JSON.stringify(status));
+        }
+      } catch (e) {
+        punchSyncErrors.current += 1;
+        console.warn('[HeroBanner] Sync punch status failed (backoff active):', e?.message || e);
+        try {
+          const key = `himalaya_punch_status_${user.employeeId || user.id || 'EMP-001'}`;
+          const saved = localStorage.getItem(key);
+          if (saved) {
+            setPunchStatus(JSON.parse(saved));
+          }
+        } catch (err) {}
+      } finally {
+        punchSyncInflightRef.current = null;
+      }
+    })();
+    punchSyncInflightRef.current = run;
+    return run;
   };
 
   const getElapsedTimeHours = () => {
@@ -295,25 +313,33 @@ export default function HeroBanner({
   };
 
   useEffect(() => {
-    if (isPunchDisabled) return;
-    if (user) {
-      syncPunchStatusFromDB();
+    if (isPunchDisabled || !user?.id) return;
+    let syncTimer = null;
+    syncPunchStatusFromDB();
 
-      const handleFocusSync = () => {
+    const scheduleFocusSync = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (syncTimer) clearTimeout(syncTimer);
+      syncTimer = setTimeout(() => {
         syncPunchStatusFromDB();
-      };
+      }, 150);
+    };
 
-      window.addEventListener('focus', handleFocusSync);
-      window.addEventListener('himalaya:punch', handleFocusSync);
-      document.addEventListener('visibilitychange', handleFocusSync);
+    const handleForcePunchSync = () => {
+      syncPunchStatusFromDB(true);
+    };
 
-      return () => {
-        window.removeEventListener('focus', handleFocusSync);
-        window.removeEventListener('himalaya:punch', handleFocusSync);
-        document.removeEventListener('visibilitychange', handleFocusSync);
-      };
-    }
-  }, [user, showPunchModal, isPunchDisabled]);
+    window.addEventListener('focus', scheduleFocusSync);
+    window.addEventListener('himalaya:punch', handleForcePunchSync);
+    document.addEventListener('visibilitychange', scheduleFocusSync);
+
+    return () => {
+      if (syncTimer) clearTimeout(syncTimer);
+      window.removeEventListener('focus', scheduleFocusSync);
+      window.removeEventListener('himalaya:punch', handleForcePunchSync);
+      document.removeEventListener('visibilitychange', scheduleFocusSync);
+    };
+  }, [user?.id, isPunchDisabled]);
 
   const savePunchStatus = (updated) => {
     setPunchStatus(updated);
@@ -680,7 +706,7 @@ export default function HeroBanner({
       if (!response.ok || result.success === false) {
         throw new Error(result.message || result.error || 'Unable to create test notification.');
       }
-      await fetchNotifications();
+      await fetchNotifications({ force: true });
       if (result.data?.pushDelivered === false) {
         console.warn('[Notifications] Bell test created, but FCM has no registered device token.');
       }
@@ -1618,7 +1644,7 @@ export default function HeroBanner({
                         const errorMsg = typeof rawError === 'object' ? JSON.stringify(rawError) : String(rawError);
                         const isAlreadyPunched = errorMsg.includes('ALREADY_PUNCHED_IN') || errorMsg.toLowerCase().includes('already punched in');
                         if (isAlreadyPunched) {
-                          syncPunchStatusFromDB();
+                          syncPunchStatusFromDB(true);
                           setShowPunchModal(false);
                           Swal.fire({
                             icon: 'info',
@@ -1633,7 +1659,7 @@ export default function HeroBanner({
                     } catch (err) {
                       const isAlreadyPunched = err?.message?.includes('ALREADY_PUNCHED_IN') || err?.message?.includes('already punched in');
                       if (isAlreadyPunched) {
-                        syncPunchStatusFromDB();
+                        syncPunchStatusFromDB(true);
                         setShowPunchModal(false);
                         Swal.fire({
                           icon: 'info',
