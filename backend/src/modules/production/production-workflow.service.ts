@@ -289,36 +289,105 @@ export class ProductionWorkflowService {
 
   async getIncomingOrders(tab?: string, companyId?: string) {
     try {
+      const ACCEPTED_OR_DONE_STATUSES = new Set([
+        'READY',
+        'STARTED',
+        'PARTIALLY_COMPLETED',
+        'IN_PROGRESS',
+        'IN_PRODUCTION',
+        'PRODUCTION_STARTED',
+        'RUNNING',
+        'QC_PENDING',
+        'QC_PASSED',
+        'QC_APPROVED',
+        'QC_FAILED',
+        'REWORK_IN_PROGRESS',
+        'READY_FOR_DISPATCH',
+        'DISPATCHED',
+        'DELIVERED',
+        'COMPLETED',
+        'CLOSED',
+        'PLANT_REJECTED',
+        'REJECTED',
+        'CANCELLED',
+      ]);
+
+      const POST_INITIAL_PRODUCTION_STATUSES = new Set([
+        'QC_PENDING',
+        'QC_FAILED',
+        'REWORK_IN_PROGRESS',
+        'READY_FOR_DISPATCH',
+        'DISPATCHED',
+      ]);
+
       const isActuallyInProductionOrDone = (st?: string, obj: any = {}) => {
         const s = String(st || '').toUpperCase().trim();
         const producedQty = Number(obj.producedQty || obj.quantityProduced || 0);
-        const hasStarted = Boolean(obj.lastStartedAt || obj.startedAt || obj.productionStartTime || producedQty > 0);
+        const hasStarted = Boolean(
+          obj.lastStartedAt ||
+          obj.startedAt ||
+          obj.completedAt ||
+          obj.sentToDispatchAt ||
+          obj.dispatchedAt ||
+          obj.productionStartTime ||
+          producedQty > 0,
+        );
+        return hasStarted || ACCEPTED_OR_DONE_STATUSES.has(s);
+      };
+
+      // Authoritative WorkOrder classification:
+      // Note: WorkOrder.productionStatus defaults to IN_PRODUCTION at creation time,
+      // so only post-initial productionStatus values (QC_PENDING..DISPATCHED) prove
+      // acceptance/progress; otherwise rely on WorkOrder.status, workflowState.code,
+      // and actual execution timestamps.
+      const isWorkOrderAcceptedOrDone = (wo: any) => {
+        const status = String(wo?.status || '').toUpperCase().trim();
+        const wfCode = String(wo?.workflowState?.code || '').toUpperCase().trim();
+        const prodStatus = String(wo?.productionStatus || '').toUpperCase().trim();
         return (
-          hasStarted ||
-          [
-            'READY',
-            'IN_PROGRESS',
-            'IN_PRODUCTION',
-            'PRODUCTION_STARTED',
-            'RUNNING',
-            'QC_PENDING',
-            'QC_PASSED',
-            'QC_APPROVED',
-            'QC_FAILED',
-            'REWORK_IN_PROGRESS',
-            'READY_FOR_DISPATCH',
-            'DISPATCHED',
-            'DELIVERED',
-            'COMPLETED',
-            'CLOSED',
-            'PLANT_REJECTED',
-            'REJECTED',
-            'CANCELLED',
-          ].includes(s)
+          isActuallyInProductionOrDone(status, wo) ||
+          ACCEPTED_OR_DONE_STATUSES.has(wfCode) ||
+          POST_INITIAL_PRODUCTION_STATUSES.has(prodStatus)
         );
       };
 
-      const tenantOrderFilter = companyId ? { customer: { companyId } } : {};
+      const deriveHistoryStatusFromWorkOrders = (wos: any[], soStatus: string) => {
+        const soUpper = String(soStatus || '').toUpperCase().trim();
+        const statuses = wos.map((w: any) =>
+          String(w?.status || w?.workflowState?.code || w?.productionStatus || '').toUpperCase().trim(),
+        );
+        if (
+          ['COMPLETED', 'DELIVERED', 'CLOSED'].includes(soUpper) ||
+          (statuses.length > 0 &&
+            statuses.every((s) => ['COMPLETED', 'DISPATCHED', 'READY_FOR_DISPATCH', 'CLOSED'].includes(s)))
+        ) {
+          return 'COMPLETED';
+        }
+        if (
+          ['CANCELLED', 'REJECTED', 'PLANT_REJECTED'].includes(soUpper) ||
+          (statuses.length > 0 && statuses.every((s) => s.includes('CANCEL') || s.includes('REJECT')))
+        ) {
+          return 'REJECTED';
+        }
+        if (
+          ['READY_FOR_DISPATCH', 'DISPATCHED'].includes(soUpper) ||
+          statuses.some((s) => ['READY_FOR_DISPATCH', 'DISPATCHED'].includes(s))
+        ) {
+          return 'READY_FOR_DISPATCH';
+        }
+        if (
+          statuses.some((s) =>
+            ['STARTED', 'IN_PROGRESS', 'IN_PRODUCTION', 'PARTIALLY_COMPLETED', 'QC_PENDING', 'QC_FAILED', 'REWORK_IN_PROGRESS'].includes(s),
+          )
+        ) {
+          return 'IN_PRODUCTION';
+        }
+        return statuses[0] || 'READY';
+      };
+
+      const tenantOrderFilter = companyId
+        ? { deletedAt: null, customer: { companyId } }
+        : { deletedAt: null };
 
       const resolveCustomerName = (salesOrder: any) => {
         const lead = salesOrder?.sourceQuotation?.lead || salesOrder?.quotation?.lead;
@@ -347,85 +416,106 @@ export class ProductionWorkflowService {
         );
       };
 
-      // Run all 3 lean, tenant-scoped queries in parallel (eliminates 3 sequential full-DB scans)
-      const [workOrders, activePlans, assignedSalesOrders] = await Promise.all([
-        this.prisma.workOrder.findMany({
-          where: {
-            ...(companyId
-              ? { productionPlan: { salesOrder: tenantOrderFilter } }
-              : {}),
-          },
-          orderBy: { updatedAt: 'desc' },
-          take: 500,
-          include: {
-            workflowState: { select: { code: true } },
-            FinishedGoods: {
-              select: {
-                productId: true,
-                product: {
-                  select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
-                },
-              },
+      const workOrderInclude = {
+        workflowState: { select: { code: true } },
+        FinishedGoods: {
+          select: {
+            productId: true,
+            product: {
+              select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
             },
-            productionPlan: {
+          },
+        },
+        productionPlan: {
+          select: {
+            id: true,
+            salesOrderId: true,
+            status: true,
+            plannedEndDate: true,
+            createdAt: true,
+            updatedAt: true,
+            salesOrder: {
               select: {
                 id: true,
-                salesOrderId: true,
+                orderNumber: true,
                 status: true,
-                plannedEndDate: true,
+                remarks: true,
+                quotationId: true,
+                sourceQuotationId: true,
+                requestedDeliveryDate: true,
                 createdAt: true,
                 updatedAt: true,
-                salesOrder: {
+                customer: { select: { companyName: true, contactPerson: true } },
+                quotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+                sourceQuotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
+                items: {
                   select: {
                     id: true,
-                    orderNumber: true,
-                    status: true,
-                    remarks: true,
-                    quotationId: true,
-                    sourceQuotationId: true,
-                    requestedDeliveryDate: true,
-                    createdAt: true,
-                    updatedAt: true,
-                    customer: { select: { companyName: true, contactPerson: true } },
-                    quotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
-                    sourceQuotation: { select: { lead: { select: { companyName: true, projectName: true, contactPerson: true } } } },
-                    items: {
-                      select: {
-                        id: true,
-                        productId: true,
-                        productNameSnapshot: true,
-                        productCodeSnapshot: true,
-                        specifications: true,
-                        orderedQuantity: true,
-                        unit: true,
-                        product: {
-                          select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
-                        },
-                      },
+                    productId: true,
+                    productNameSnapshot: true,
+                    productCodeSnapshot: true,
+                    specifications: true,
+                    orderedQuantity: true,
+                    unit: true,
+                    product: {
+                      select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
                     },
                   },
                 },
               },
             },
-            salesOrderItem: {
-              select: {
-                id: true,
-                productId: true,
-                productNameSnapshot: true,
-                productCodeSnapshot: true,
-                specifications: true,
-                orderedQuantity: true,
-                unit: true,
-                product: {
-                  select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
-                },
-              },
+          },
+        },
+        salesOrderItem: {
+          select: {
+            id: true,
+            productId: true,
+            productNameSnapshot: true,
+            productCodeSnapshot: true,
+            specifications: true,
+            orderedQuantity: true,
+            unit: true,
+            product: {
+              select: { id: true, name: true, sku: true, category: true, productType: true, dispatchCategory: true, isTrading: true },
             },
           },
+        },
+      };
+
+      const pendingStatusFields = {
+        status: { in: ['CREATED', 'MATERIAL_PENDING'] as any },
+        startedAt: null,
+        completedAt: null,
+        sentToDispatchAt: null,
+        dispatchedAt: null,
+        productionStatus: 'IN_PRODUCTION' as any,
+      };
+
+      // Split pending vs history WorkOrder queries so 1,000+ historical completed WOs
+      // can NEVER crowd out genuinely pending CREATED/MATERIAL_PENDING work orders
+      // or cause older completed ProductionPlans to fall back into Pending Acceptance.
+      const [pendingWorkOrders, historyWorkOrders, activePlans, assignedSalesOrders] = await Promise.all([
+        this.prisma.workOrder.findMany({
+          where: {
+            productionPlan: { salesOrder: tenantOrderFilter },
+            ...pendingStatusFields,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+          include: workOrderInclude,
+        }),
+        this.prisma.workOrder.findMany({
+          where: {
+            productionPlan: { salesOrder: tenantOrderFilter },
+            NOT: pendingStatusFields,
+          },
+          orderBy: { updatedAt: 'desc' },
+          take: 500,
+          include: workOrderInclude,
         }),
         this.prisma.productionPlan.findMany({
           where: {
-            ...(companyId ? { salesOrder: tenantOrderFilter } : {}),
+            salesOrder: tenantOrderFilter,
           },
           orderBy: { updatedAt: 'desc' },
           take: 500,
@@ -436,7 +526,19 @@ export class ProductionWorkflowService {
             plannedEndDate: true,
             createdAt: true,
             updatedAt: true,
-            workOrders: { select: { id: true, status: true, productionStatus: true } },
+            workOrders: {
+              select: {
+                id: true,
+                status: true,
+                productionStatus: true,
+                startedAt: true,
+                completedAt: true,
+                sentToDispatchAt: true,
+                dispatchedAt: true,
+                updatedAt: true,
+                workflowState: { select: { code: true } },
+              },
+            },
             salesOrder: {
               select: {
                 id: true,
@@ -474,7 +576,6 @@ export class ProductionWorkflowService {
         // (NEVER dump DRAFT, CONFIRMED, SENT_TO_PLANT, or unplanned PLANT_APPROVED orders into Production!)
         this.prisma.salesOrder.findMany({
           where: {
-            deletedAt: null,
             ...tenantOrderFilter,
             OR: [
               { status: { in: ['READY_FOR_PRODUCTION', 'IN_PRODUCTION'] as any } },
@@ -519,6 +620,7 @@ export class ProductionWorkflowService {
       const pendingMap = new Map<string, any>();
       const seenHistoryOrderNos = new Set<string>();
       const seenPendingOrderNos = new Set<string>();
+      const seenWorkOrderIds = new Set<string>();
 
       const recordOrderInMap = (targetMap: Map<string, any>, seenOrderNos: Set<string>, canonicalKey: string, entry: any) => {
         targetMap.set(canonicalKey, entry);
@@ -526,17 +628,25 @@ export class ProductionWorkflowService {
         if (entry.id) seenOrderNos.add(String(entry.id));
       };
 
-      for (const wo of workOrders) {
+      const allWorkOrders = [...pendingWorkOrders, ...historyWorkOrders];
+      for (const wo of allWorkOrders) {
         const woAny = wo as any;
+        if (seenWorkOrderIds.has(woAny.id)) continue;
+        seenWorkOrderIds.add(woAny.id);
+
         const plan = woAny.productionPlan || {};
         const salesOrder = plan.salesOrder || {};
         const orderId = salesOrder.id || plan.salesOrderId || woAny.id;
         const canonicalKey = String(salesOrder.orderNumber || salesOrder.orderNo || orderId);
         const resolvedCustomer = resolveCustomerName(salesOrder);
 
-        const bwoStatus = String(woAny.workflowState?.code || woAny.status || woAny.productionStatus || '').toUpperCase();
+        const woStatus = String(woAny.status || '').toUpperCase().trim();
+        const wfCode = String(woAny.workflowState?.code || '').toUpperCase().trim();
+        const bwoStatus = ACCEPTED_OR_DONE_STATUSES.has(woStatus)
+          ? woStatus
+          : (wfCode || woStatus || String(woAny.productionStatus || '').toUpperCase().trim());
         const isReject = bwoStatus.includes('REJECT') || bwoStatus.includes('CANCEL');
-        const isStartedOrDone = isActuallyInProductionOrDone(bwoStatus, woAny);
+        const isStartedOrDone = isWorkOrderAcceptedOrDone(woAny);
 
         const salesItem =
           (woAny.salesOrderItemId && salesOrder.items?.find((item: any) => item.id === woAny.salesOrderItemId)) ||
@@ -599,12 +709,12 @@ export class ProductionWorkflowService {
         existing.estimatedQuantity += itemQuantity;
         existing.totalQuantity += itemQuantity;
         existing.workOrderIds.push(woAny.id);
+        if (isStartedOrDone && woAny.updatedAt) {
+          const prevTime = existing.acceptedAt ? new Date(existing.acceptedAt).getTime() : 0;
+          const nextTime = new Date(woAny.updatedAt).getTime();
+          if (nextTime > prevTime) existing.acceptedAt = woAny.updatedAt;
+        }
         recordOrderInMap(targetMap, seenSet, canonicalKey, existing);
-      }
-
-      // If an order has any work order in historyMap, ensure it does not duplicate in pendingMap
-      for (const historyKey of historyMap.keys()) {
-        pendingMap.delete(historyKey);
       }
 
       for (const plan of activePlans) {
@@ -613,31 +723,107 @@ export class ProductionWorkflowService {
         const orderId = soAny.id || plan.salesOrderId || plan.id;
         const canonicalKey = String(soAny.orderNumber || soAny.orderNo || orderId);
         if (
-          !seenHistoryOrderNos.has(canonicalKey) &&
-          !seenHistoryOrderNos.has(String(orderId)) &&
-          !seenPendingOrderNos.has(canonicalKey) &&
-          !seenPendingOrderNos.has(String(orderId))
+          seenHistoryOrderNos.has(canonicalKey) ||
+          seenHistoryOrderNos.has(String(orderId)) ||
+          seenPendingOrderNos.has(canonicalKey) ||
+          seenPendingOrderNos.has(String(orderId))
         ) {
-          const resolvedCustomer = resolveCustomerName(soAny);
-          const items = (Array.isArray(soAny.items) ? soAny.items : []).filter((i: any) => !isTradingProduct(i.product || i, i));
-          if (items.length === 0) continue;
-          const detailedItems = items.map((i: any) => ({
-            id: i.id,
-            productName: i.productNameSnapshot || i.product?.name || 'Item',
-            productCode: i.productCodeSnapshot || i.product?.sku || null,
-            specifications: i.specifications || null,
-            quantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
-            orderedQuantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
-            unit: i.unit || 'Units',
-          }));
-          const totalQuantity = detailedItems.reduce((sum: number, it: any) => sum + it.quantity, 0);
-          const planStatus = String(plan.status || soAny.workflowState?.code || soAny.status || '').toUpperCase();
-          const isReject = planStatus.includes('REJECT') || planStatus.includes('CANCEL');
-          const isStartedOrDone = isActuallyInProductionOrDone(planStatus, plan);
+          continue;
+        }
 
-          const targetMap = isStartedOrDone ? historyMap : pendingMap;
-          const seenSet = isStartedOrDone ? seenHistoryOrderNos : seenPendingOrderNos;
-          recordOrderInMap(targetMap, seenSet, canonicalKey, {
+        const resolvedCustomer = resolveCustomerName(soAny);
+        const items = (Array.isArray(soAny.items) ? soAny.items : []).filter((i: any) => !isTradingProduct(i.product || i, i));
+        if (items.length === 0) continue;
+        const detailedItems = items.map((i: any) => ({
+          id: i.id,
+          productName: i.productNameSnapshot || i.product?.name || 'Item',
+          productCode: i.productCodeSnapshot || i.product?.sku || null,
+          specifications: i.specifications || null,
+          quantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
+          orderedQuantity: Number(i.orderedQuantity ?? i.quantity ?? 1),
+          unit: i.unit || 'Units',
+        }));
+        const totalQuantity = detailedItems.reduce((sum: number, it: any) => sum + it.quantity, 0);
+        const planWos = Array.isArray(plan.workOrders) ? plan.workOrders : [];
+        const planStatus = String(plan.status || '').toUpperCase().trim();
+        const soStatus = String(soAny.status || soAny.workflowState?.code || '').toUpperCase().trim();
+
+        // Case 1: Plan already has WorkOrders (e.g., older completed/dispatched orders outside top-500 history WOs).
+        // Inspect the actual WorkOrder & SalesOrder statuses instead of trusting plan.status === 'RELEASED'!
+        if (planWos.length > 0) {
+          const allWosAcceptedOrDone = planWos.every((w: any) => isWorkOrderAcceptedOrDone(w));
+          if (allWosAcceptedOrDone || isActuallyInProductionOrDone(soStatus, soAny)) {
+            const derivedStatus = deriveHistoryStatusFromWorkOrders(planWos, soStatus);
+            const isReject = derivedStatus.includes('REJECT') || derivedStatus.includes('CANCEL');
+            const latestWoUpdatedAt = planWos
+              .map((w: any) => (w?.updatedAt ? new Date(w.updatedAt).getTime() : 0))
+              .reduce((max: number, t: number) => (t > max ? t : max), 0);
+            const acceptedAtIso = latestWoUpdatedAt
+              ? new Date(latestWoUpdatedAt).toISOString()
+              : (plan.updatedAt || plan.createdAt || new Date().toISOString());
+
+            recordOrderInMap(historyMap, seenHistoryOrderNos, canonicalKey, {
+              id: soAny.id,
+              orderNo: soAny.orderNumber || soAny.orderNo || soAny.id,
+              customerName: resolvedCustomer,
+              detailedItems,
+              items: detailedItems,
+              products: detailedItems.map((it: any) => it.productName).join(', ') || 'Custom Engineered Product',
+              estimatedQuantity: totalQuantity,
+              totalQuantity: totalQuantity,
+              targetDate: plan.plannedEndDate || soAny.requestedDeliveryDate || '',
+              priority: 'Medium',
+              status: isReject ? 'REJECTED' : derivedStatus,
+              workflowStatus: isReject ? 'REJECTED' : derivedStatus,
+              productionPlanId: plan.id,
+              workOrderIds: planWos.map((w: any) => w.id),
+              hasBackendWorkOrder: true,
+              remarks: soAny.remarks || undefined,
+              acceptedAt: acceptedAtIso,
+              acceptedBy: 'Production Head',
+              decisionStatus: isReject ? 'REJECTED' : 'ACCEPTED',
+              createdAt: plan.createdAt || soAny.createdAt,
+            });
+          } else {
+            // Pending WOs exist beyond query cap — show only the pending WOs
+            const pendingPlanWos = planWos.filter((w: any) => !isWorkOrderAcceptedOrDone(w));
+            recordOrderInMap(pendingMap, seenPendingOrderNos, canonicalKey, {
+              id: soAny.id,
+              orderNo: soAny.orderNumber || soAny.orderNo || soAny.id,
+              customerName: resolvedCustomer,
+              detailedItems,
+              items: detailedItems,
+              products: detailedItems.map((it: any) => it.productName).join(', ') || 'Custom Engineered Product',
+              estimatedQuantity: totalQuantity,
+              totalQuantity: totalQuantity,
+              targetDate: plan.plannedEndDate || soAny.requestedDeliveryDate || '',
+              priority: 'Medium',
+              status: 'PRODUCTION_PLANNED',
+              workflowStatus: 'PRODUCTION_PLANNED',
+              productionPlanId: plan.id,
+              workOrderIds: pendingPlanWos.map((w: any) => w.id),
+              hasBackendWorkOrder: true,
+              remarks: soAny.remarks || undefined,
+              createdAt: plan.createdAt || soAny.createdAt,
+            });
+          }
+          continue;
+        }
+
+        // Case 2: Plan has 0 WorkOrders.
+        // Skip plans that Plant Head has NOT released to Production yet (PENDING_PLANNING, DRAFT, UNDER_REVIEW).
+        if (['PENDING_PLANNING', 'DRAFT', 'UNDER_REVIEW'].includes(planStatus)) {
+          continue;
+        }
+
+        const isTerminalOrActiveSo = isActuallyInProductionOrDone(soStatus, soAny) || soStatus === 'LOST';
+        const isStartedOrDonePlan = isActuallyInProductionOrDone(planStatus, plan) || isTerminalOrActiveSo;
+
+        if (isStartedOrDonePlan) {
+          if (soStatus === 'LOST') continue;
+          const derivedStatus = isActuallyInProductionOrDone(soStatus, soAny) ? soStatus : planStatus;
+          const isReject = derivedStatus.includes('REJECT') || derivedStatus.includes('CANCEL');
+          recordOrderInMap(historyMap, seenHistoryOrderNos, canonicalKey, {
             id: soAny.id,
             orderNo: soAny.orderNumber || soAny.orderNo || soAny.id,
             customerName: resolvedCustomer,
@@ -648,15 +834,38 @@ export class ProductionWorkflowService {
             totalQuantity: totalQuantity,
             targetDate: plan.plannedEndDate || soAny.requestedDeliveryDate || '',
             priority: 'Medium',
-            status: isStartedOrDone ? (isReject ? 'REJECTED' : (planStatus || 'IN_PRODUCTION')) : 'PRODUCTION_PLANNED',
-            workflowStatus: isStartedOrDone ? (isReject ? 'REJECTED' : (planStatus || 'IN_PRODUCTION')) : 'PRODUCTION_PLANNED',
+            status: isReject ? 'REJECTED' : (derivedStatus || 'IN_PRODUCTION'),
+            workflowStatus: isReject ? 'REJECTED' : (derivedStatus || 'IN_PRODUCTION'),
             productionPlanId: plan.id,
-            workOrderIds: plan.workOrders?.map((w: any) => w.id) || [],
-            hasBackendWorkOrder: (plan.workOrders?.length || 0) > 0,
+            workOrderIds: [],
+            hasBackendWorkOrder: false,
             remarks: soAny.remarks || undefined,
-            acceptedAt: isStartedOrDone ? (plan.updatedAt || plan.createdAt || new Date().toISOString()) : undefined,
-            acceptedBy: isStartedOrDone ? 'Production Head' : undefined,
-            decisionStatus: isStartedOrDone ? (isReject ? 'REJECTED' : 'ACCEPTED') : undefined,
+            acceptedAt: plan.updatedAt || plan.createdAt || new Date().toISOString(),
+            acceptedBy: 'Production Head',
+            decisionStatus: isReject ? 'REJECTED' : 'ACCEPTED',
+            createdAt: plan.createdAt || soAny.createdAt,
+          });
+        } else if (
+          ['APPROVED', 'RELEASED'].includes(planStatus) &&
+          ['PLANT_APPROVED', 'READY_FOR_PRODUCTION'].includes(soStatus)
+        ) {
+          recordOrderInMap(pendingMap, seenPendingOrderNos, canonicalKey, {
+            id: soAny.id,
+            orderNo: soAny.orderNumber || soAny.orderNo || soAny.id,
+            customerName: resolvedCustomer,
+            detailedItems,
+            items: detailedItems,
+            products: detailedItems.map((it: any) => it.productName).join(', ') || 'Custom Engineered Product',
+            estimatedQuantity: totalQuantity,
+            totalQuantity: totalQuantity,
+            targetDate: plan.plannedEndDate || soAny.requestedDeliveryDate || '',
+            priority: 'Medium',
+            status: 'PRODUCTION_PLANNED',
+            workflowStatus: 'PRODUCTION_PLANNED',
+            productionPlanId: plan.id,
+            workOrderIds: [],
+            hasBackendWorkOrder: false,
+            remarks: soAny.remarks || undefined,
             createdAt: plan.createdAt || soAny.createdAt,
           });
         }
@@ -712,11 +921,6 @@ export class ProductionWorkflowService {
             createdAt: soAny.createdAt,
           });
         }
-      }
-
-      // Final pass: ensure no history items exist in pendingMap
-      for (const historyKey of historyMap.keys()) {
-        pendingMap.delete(historyKey);
       }
 
       const sortList = (list: any[]) => {
@@ -5247,39 +5451,53 @@ export class ProductionWorkflowService {
     action: string,
     remarks?: string,
     userId?: string,
+    workOrderIds?: string[],
+    companyId?: string,
   ) {
     if (!orderId) {
       throw new BadRequestException('Order ID is required');
     }
 
-    const isAccept = String(action || '').toUpperCase() === 'ACCEPT';
+    const normalizedAction = String(action || '').toUpperCase().trim();
+    if (!['ACCEPT', 'REJECT'].includes(normalizedAction)) {
+      throw new BadRequestException('Action must be ACCEPT or REJECT');
+    }
+    const isAccept = normalizedAction === 'ACCEPT';
+
+    const salesOrderInclude = {
+      items: {
+        include: {
+          product: true,
+        },
+      },
+      allocations: true,
+      productionPlans: {
+        include: {
+          workOrders: {
+            include: {
+              workflowState: true,
+            },
+          },
+        },
+      },
+      customer: true,
+    };
 
     return await this.prisma.$transaction(async (tx) => {
-      // 1. Locate SalesOrder
+      // 1. Locate SalesOrder (by ID, orderNumber, or ProductionPlan ID)
       let salesOrder = await tx.salesOrder.findFirst({
         where: {
+          deletedAt: null,
           OR: [
             { id: orderId },
             { orderNumber: orderId },
             { productionPlans: { some: { id: orderId } } },
           ],
         },
-        include: {
-          items: {
-            include: {
-              product: true,
-            },
-          },
-          productionPlans: {
-            include: {
-              workOrders: true,
-            },
-          },
-          customer: true,
-        },
+        include: salesOrderInclude,
       });
 
-      // If not found by SalesOrder, check if orderId is a WorkOrder id
+      // Fallback: check if orderId is a WorkOrder id
       if (!salesOrder) {
         const wo = await tx.workOrder.findUnique({
           where: { id: orderId },
@@ -5287,17 +5505,13 @@ export class ProductionWorkflowService {
             productionPlan: {
               include: {
                 salesOrder: {
-                  include: {
-                    items: { include: { product: true } },
-                    productionPlans: { include: { workOrders: true } },
-                    customer: true,
-                  },
+                  include: salesOrderInclude,
                 },
               },
             },
           },
         });
-        if (wo?.productionPlan?.salesOrder) {
+        if (wo?.productionPlan?.salesOrder && !wo.productionPlan.salesOrder.deletedAt) {
           salesOrder = wo.productionPlan.salesOrder;
         }
       }
@@ -5306,54 +5520,124 @@ export class ProductionWorkflowService {
         throw new NotFoundException(`Order with ID ${orderId} not found`);
       }
 
+      if (
+        companyId &&
+        salesOrder.customer?.companyId &&
+        salesOrder.customer.companyId !== companyId
+      ) {
+        throw new ForbiddenException(
+          `Order #${salesOrder.orderNumber} belongs to another company.`,
+        );
+      }
+
+      const PENDING_WO_STATUSES = new Set(['CREATED', 'MATERIAL_PENDING', 'PLANNED', 'PENDING']);
+      const TERMINAL_SO_STATUSES = new Set(['READY_FOR_DISPATCH', 'COMPLETED', 'CANCELLED', 'LOST']);
+
+      const isWoPending = (wo: any) => {
+        const st = String(wo?.status || '').toUpperCase().trim();
+        return (
+          PENDING_WO_STATUSES.has(st) &&
+          !wo?.startedAt &&
+          !wo?.completedAt &&
+          !wo?.sentToDispatchAt &&
+          !wo?.dispatchedAt &&
+          String(wo?.productionStatus || 'IN_PRODUCTION').toUpperCase().trim() === 'IN_PRODUCTION'
+        );
+      };
+
+      const allOrderWos = (salesOrder.productionPlans || []).flatMap((p) => p.workOrders || []);
+
       if (!isAccept) {
-        // Handle rejection
-        const cancelState = await tx.workflowState.findFirst({
+        // SAFE REJECT FLOW (ZERO DATA LOSS):
+        // Never overwrite already-started, completed, QC, or dispatched WorkOrders,
+        // and never set an invalid ProductionStatus enum value.
+        const woCancelledState = await tx.workflowState.findFirst({
+          where: { workflow: { code: 'WORK_ORDER' }, code: 'CANCELLED' },
+        });
+        const cancelSoState = await tx.workflowState.findFirst({
           where: { workflow: { code: 'SALES_ORDER' }, code: 'CANCELLED' },
         });
-        await tx.salesOrder.update({
-          where: { id: salesOrder.id },
-          data: {
-            status: 'CANCELLED',
-            ...(cancelState ? { workflowStateId: cancelState.id } : {}),
-            remarks: remarks || 'Rejected by Production',
-          },
-        });
 
-        await tx.productionPlan.updateMany({
-          where: { salesOrderId: salesOrder.id },
-          data: { status: 'CANCELLED' as any },
-        });
+        const requestedWoSet = Array.isArray(workOrderIds) && workOrderIds.length > 0
+          ? new Set(workOrderIds.map((id) => String(id)))
+          : null;
 
-        const planIds = salesOrder.productionPlans.map((p) => p.id);
-        if (planIds.length > 0) {
+        const pendingWosToCancel = allOrderWos.filter(
+          (wo) => isWoPending(wo) && (!requestedWoSet || requestedWoSet.has(String(wo.id))),
+        );
+        const protectedWos = allOrderWos.filter(
+          (wo) => !isWoPending(wo) && String(wo.status || '').toUpperCase() !== 'CANCELLED',
+        );
+
+        if (allOrderWos.length > 0 && pendingWosToCancel.length === 0 && protectedWos.length > 0) {
+          throw new BadRequestException(
+            `Order #${salesOrder.orderNumber} already has active or completed work orders and cannot be rejected.`,
+          );
+        }
+
+        if (pendingWosToCancel.length > 0) {
           await tx.workOrder.updateMany({
-            where: { productionPlanId: { in: planIds } },
-            data: { status: 'CANCELLED' as any, productionStatus: 'CANCELLED' as any },
+            where: { id: { in: pendingWosToCancel.map((w) => w.id) } },
+            data: {
+              status: 'CANCELLED',
+              ...(woCancelledState ? { workflowStateId: woCancelledState.id } : {}),
+            },
+          });
+        }
+
+        // Only cancel ProductionPlan & SalesOrder if ZERO active/completed work orders exist
+        if (protectedWos.length === 0 && !TERMINAL_SO_STATUSES.has(String(salesOrder.status || '').toUpperCase())) {
+          await tx.productionPlan.updateMany({
+            where: { salesOrderId: salesOrder.id, status: { notIn: ['COMPLETED', 'CANCELLED'] } },
+            data: { status: 'CANCELLED' },
+          });
+
+          await tx.salesOrder.update({
+            where: { id: salesOrder.id },
+            data: {
+              status: 'CANCELLED',
+              ...(cancelSoState ? { workflowStateId: cancelSoState.id } : {}),
+              remarks: remarks || 'Rejected by Production',
+            },
           });
         }
 
         return {
           success: true,
-          message: `Order #${salesOrder.orderNumber} has been rejected.`,
+          message:
+            protectedWos.length > 0
+              ? `Pending items for Order #${salesOrder.orderNumber} have been rejected (existing active/completed work orders preserved).`
+              : `Order #${salesOrder.orderNumber} has been rejected.`,
           action: 'REJECT',
+          cancelledWorkOrderIds: pendingWosToCancel.map((w) => w.id),
         };
       }
 
-      // ACCEPT FLOW
-      // 1. Update SalesOrder status to PLANT_APPROVED (if still pending)
-      const plantApprovedState = await tx.workflowState.findFirst({
-        where: { workflow: { code: 'SALES_ORDER' }, code: 'PLANT_APPROVED' },
-      });
+      // ACCEPT FLOW (ZERO DATA LOSS):
+      const soStatusUpper = String(salesOrder.status || '').toUpperCase().trim();
+      const pendingWosOnOrder = allOrderWos.filter((wo) => isWoPending(wo));
+
+      // Guard: Never mutate or spawn duplicate WorkOrders on an already-completed/dispatched order
+      // that has no pending work orders left.
+      if (TERMINAL_SO_STATUSES.has(soStatusUpper) && pendingWosOnOrder.length === 0) {
+        return {
+          success: true,
+          alreadyAccepted: true,
+          message: `Order #${salesOrder.orderNumber} is already ${soStatusUpper.replace(/_/g, ' ').toLowerCase()} in production.`,
+          action: 'ACCEPT',
+          salesOrderId: salesOrder.id,
+          productionPlanId: salesOrder.productionPlans?.[0]?.id,
+          workOrderIds: allOrderWos.map((w) => w.id),
+        };
+      }
+
+      // 1. Advance SalesOrder status safely (never downgrade IN_PRODUCTION / READY_FOR_DISPATCH / COMPLETED)
       if (
-        [
-          'SENT_TO_PLANT_HEAD',
-          'SENT_TO_PLANT',
-          'DRAFT',
-          'CONFIRMED',
-          'PENDING_APPROVAL',
-        ].includes(String(salesOrder.status))
+        ['SENT_TO_PLANT_HEAD', 'SENT_TO_PLANT', 'DRAFT', 'CONFIRMED', 'PENDING_APPROVAL'].includes(soStatusUpper)
       ) {
+        const plantApprovedState = await tx.workflowState.findFirst({
+          where: { workflow: { code: 'SALES_ORDER' }, code: 'PLANT_APPROVED' },
+        });
         await tx.salesOrder.update({
           where: { id: salesOrder.id },
           data: {
@@ -5361,34 +5645,29 @@ export class ProductionWorkflowService {
             ...(plantApprovedState ? { workflowStateId: plantApprovedState.id } : {}),
           },
         });
+      } else if (soStatusUpper === 'READY_FOR_PRODUCTION') {
+        const inProdState = await tx.workflowState.findFirst({
+          where: { workflow: { code: 'SALES_ORDER' }, code: 'IN_PRODUCTION' },
+        });
+        await tx.salesOrder.update({
+          where: { id: salesOrder.id },
+          data: {
+            status: 'IN_PRODUCTION',
+            ...(inProdState ? { workflowStateId: inProdState.id } : {}),
+          },
+        });
       }
 
-      // 2. Ensure ProductionPlan exists and is RELEASED
+      // 2. Ensure ProductionPlan exists (collision-safe) and is RELEASED
       let plan = salesOrder.productionPlans?.[0];
-      const planReleasedState =
-        (await tx.workflowState.findFirst({
-          where: { workflow: { code: 'PRODUCTION_PLAN' }, code: 'RELEASED' },
-        })) ||
-        (await tx.workflowState.findFirst({
-          where: { workflow: { code: 'PRODUCTION_PLAN' } },
-        }));
+      const planReleasedState = await tx.workflowState.findFirst({
+        where: { workflow: { code: 'PRODUCTION_PLAN' }, code: 'RELEASED' },
+      });
 
       if (!plan) {
-        let planNumber: string;
-        try {
-          planNumber = this.sequenceService
-            ? await this.sequenceService.generateNextWithTx(
-                tx,
-                'production_plan_number',
-                'PP-',
-              )
-            : `PP-2627-${Date.now().toString().slice(-4)}`;
-        } catch {
-          const suffix = salesOrder.orderNumber
-            ? salesOrder.orderNumber.split('/').pop()
-            : Date.now().toString().slice(-4);
-          planNumber = `PP-2627-${suffix}`;
-        }
+        const planNumber = this.sequenceService
+          ? await this.sequenceService.generateProductionPlanNumber(tx)
+          : `PP-2627-${Date.now().toString().slice(-6)}`;
 
         plan = await tx.productionPlan.create({
           data: {
@@ -5396,83 +5675,107 @@ export class ProductionWorkflowService {
             salesOrderId: salesOrder.id,
             status: 'RELEASED',
             plannedStartDate: new Date(),
-            workflowStateId: planReleasedState?.id,
+            ...(planReleasedState ? { workflowStateId: planReleasedState.id } : {}),
           },
-          include: { workOrders: true },
+          include: {
+            workOrders: {
+              include: { workflowState: true },
+            },
+          },
         });
-      } else if (plan.status !== 'COMPLETED' && plan.status !== 'CANCELLED') {
+      } else if (plan.status !== 'COMPLETED' && plan.status !== 'CANCELLED' && plan.status !== 'IN_PROGRESS') {
         plan = await tx.productionPlan.update({
           where: { id: plan.id },
           data: {
             status: 'RELEASED',
             ...(planReleasedState ? { workflowStateId: planReleasedState.id } : {}),
           },
-          include: { workOrders: true },
+          include: {
+            workOrders: {
+              include: { workflowState: true },
+            },
+          },
         });
       }
 
-      // 3. Ensure Work Orders exist for items to manufacture
-      const woReadyState =
-        (await tx.workflowState.findFirst({
-          where: { workflow: { code: 'WORK_ORDER' }, code: 'READY' },
-        })) ||
-        (await tx.workflowState.findFirst({
-          where: { workflow: { code: 'WORK_ORDER' } },
-        }));
+      // 3. Look up exact WORK_ORDER READY workflow state (NEVER fall back to CREATED!)
+      const woReadyState = await tx.workflowState.findFirst({
+        where: { workflow: { code: 'WORK_ORDER' }, code: 'READY' },
+      });
 
       const existingWos = plan.workOrders || [];
       const createdOrUpdatedWoIds: string[] = [];
 
-      // ONLY transition CREATED / PLANNED work orders to READY — NEVER overwrite work orders
-      // that are already IN_PROGRESS, QC_PENDING, QC_APPROVED, READY_FOR_DISPATCH, or COMPLETED!
+      // Transition pending work orders (CREATED / MATERIAL_PENDING) to READY, and heal
+      // any READY work orders whose workflowStateId still points to CREATED/MATERIAL_PENDING.
+      // NEVER downgrade or overwrite work orders that are already STARTED, QC, COMPLETED, or DISPATCHED!
       for (const existingWo of existingWos) {
-        const curStatus = String(existingWo.status || '').toUpperCase();
-        if (['CREATED', 'PLANNED', 'PENDING'].includes(curStatus)) {
+        const curStatus = String(existingWo.status || '').toUpperCase().trim();
+        const curWfCode = String((existingWo as any).workflowState?.code || '').toUpperCase().trim();
+
+        if (isWoPending(existingWo)) {
           const updatedWo = await tx.workOrder.update({
             where: { id: existingWo.id },
             data: {
               status: 'READY',
-              workflowStateId: woReadyState?.id || existingWo.workflowStateId,
+              ...(woReadyState ? { workflowStateId: woReadyState.id } : {}),
             },
           });
           createdOrUpdatedWoIds.push(updatedWo.id);
+        } else if (
+          curStatus === 'READY' &&
+          woReadyState &&
+          PENDING_WO_STATUSES.has(curWfCode)
+        ) {
+          const syncedWo = await tx.workOrder.update({
+            where: { id: existingWo.id },
+            data: { workflowStateId: woReadyState.id },
+          });
+          createdOrUpdatedWoIds.push(syncedWo.id);
         } else {
           createdOrUpdatedWoIds.push(existingWo.id);
         }
       }
 
-      // If no work orders exist or some items have no work order:
-      const items = salesOrder.items || [];
-      for (let i = 0; i < items.length; i++) {
-        const item = items[i];
-        if (isTradingProduct(item.product, item)) {
-          continue; // Trading products MUST NEVER have production work orders!
+      // 4. Only create new WorkOrders when the plan has NO WorkOrders yet AND the order is not terminal.
+      // When Plant Head already created specific WorkOrders for a plan, do NOT invent extra WorkOrders
+      // for items that Plant Head intentionally fulfilled from Finished Goods stock!
+      if (existingWos.length === 0 && !TERMINAL_SO_STATUSES.has(soStatusUpper)) {
+        const fgReservationsByItem = new Map<string, number>();
+        for (const alloc of salesOrder.allocations || []) {
+          if (String(alloc.allocationType) === 'FINISHED_GOODS_RESERVATION') {
+            const prev = fgReservationsByItem.get(alloc.salesOrderItemId) || 0;
+            fgReservationsByItem.set(
+              alloc.salesOrderItemId,
+              prev + Number(alloc.reservedQuantity || 0),
+            );
+          }
         }
-        const alreadyHasWo = existingWos.some((w) => w.salesOrderItemId === item.id);
-        if (!alreadyHasWo) {
-          const qty = Number(item.orderedQuantity || 1);
-          if (qty > 0) {
-            let woNumber: string;
-            try {
-              woNumber = this.sequenceService
-                ? await this.sequenceService.generateWorkOrderNumber(new Date(), tx)
-                : `WO/2627/${Date.now().toString().slice(-4)}-${String(i + 1).padStart(2, '0')}`;
-            } catch {
-              const baseSeq = salesOrder.orderNumber
-                ? salesOrder.orderNumber.split('/').pop()
-                : Date.now().toString().slice(-4);
-              woNumber = `WO/2627/${baseSeq}-${String(i + 1).padStart(2, '0')}`;
-            }
+
+        const items = salesOrder.items || [];
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (isTradingProduct(item.product, item)) {
+            continue; // Trading products MUST NEVER have production work orders!
+          }
+          const orderedQty = Number(item.orderedQuantity || 0);
+          const reservedQty = fgReservationsByItem.get(item.id) || 0;
+          const qtyToProduce = Math.max(0, orderedQty - reservedQty);
+
+          if (qtyToProduce > 0) {
+            const woNumber = this.sequenceService
+              ? await this.sequenceService.generateWorkOrderNumber(new Date(), tx)
+              : `WO/2627/${Date.now().toString().slice(-6)}-${String(i + 1).padStart(2, '0')}`;
 
             const newWo = await tx.workOrder.create({
               data: {
                 workOrderNumber: woNumber,
                 productionPlanId: plan.id,
                 salesOrderItemId: item.id,
-                quantity: qty,
+                quantity: qtyToProduce,
                 status: 'READY',
                 productionStatus: 'IN_PRODUCTION',
-                workflowStateId: woReadyState?.id,
+                ...(woReadyState ? { workflowStateId: woReadyState.id } : {}),
               },
             });
 
@@ -5481,14 +5784,23 @@ export class ProductionWorkflowService {
                 salesOrderId: salesOrder.id,
                 salesOrderItemId: item.id,
                 allocationType: 'PRODUCTION_REQUIRED',
-                requiredQuantity: qty,
-                productionQuantity: qty,
+                requiredQuantity: qtyToProduce,
+                productionQuantity: qtyToProduce,
                 workOrderId: newWo.id,
               },
             });
 
             createdOrUpdatedWoIds.push(newWo.id);
           }
+        }
+
+        // If 100% of items were fulfilled from Finished Goods reservations (0 new WOs needed),
+        // advance plan to IN_PROGRESS so it moves cleanly out of Pending Acceptance into History.
+        if (createdOrUpdatedWoIds.length === 0 && plan.status === 'RELEASED') {
+          await tx.productionPlan.update({
+            where: { id: plan.id },
+            data: { status: 'IN_PROGRESS' },
+          });
         }
       }
 

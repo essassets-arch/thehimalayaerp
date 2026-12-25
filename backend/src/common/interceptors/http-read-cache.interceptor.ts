@@ -49,6 +49,7 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
     '/socket',
     '/backup',
     '/database-backup',
+    '/production/incoming-orders',
   ];
 
   // Background telemetry, presence pings, and read-receipt writes must not wipe out
@@ -106,12 +107,17 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
     const method = String(req?.method || 'GET').toUpperCase();
     const url = String(req?.originalUrl || req?.url || '');
 
-    // Any business state-changing request invalidates the read cache immediately upon completion
+    // Any business state-changing request invalidates the read cache immediately BEFORE
+    // sending the response (tap) and on teardown (finalize) so an immediate follow-up GET
+    // can never race against a stale cache entry.
     if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
       if (this.isNonInvalidatingWritePath(url)) {
         return next.handle();
       }
       return next.handle().pipe(
+        tap(() => {
+          HttpReadCacheInterceptor.clearAll();
+        }),
         finalize(() => {
           HttpReadCacheInterceptor.clearAll();
         }),
@@ -158,7 +164,9 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
 
     const shared$ = next.handle().pipe(
       tap((data) => {
-        if (!res?.headersSent && this.isPlainCacheableValue(data)) {
+        const cacheControl = String(res?.getHeader?.('cache-control') || '').toLowerCase();
+        const isNoStore = cacheControl.includes('no-store');
+        if (!res?.headersSent && !isNoStore && this.isPlainCacheableValue(data)) {
           if (HttpReadCacheInterceptor.cache.size >= HttpReadCacheInterceptor.MAX_ENTRIES) {
             const oldestKey = HttpReadCacheInterceptor.cache.keys().next().value;
             if (oldestKey) HttpReadCacheInterceptor.cache.delete(oldestKey);

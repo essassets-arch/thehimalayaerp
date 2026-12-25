@@ -998,8 +998,9 @@ export default function ProductionPortal() {
     try {
       let succeeded = false;
       let primaryError = null;
+      let decisionResponse = null;
       try {
-        await backendFetch('/api/backend/production/incoming-orders/decision', {
+        decisionResponse = await backendFetch('/api/backend/production/incoming-orders/decision', {
           method: 'POST',
           body: {
             orderId: order.id || order.orderNo,
@@ -1044,9 +1045,10 @@ export default function ProductionPortal() {
       await loadIncomingOrders({ force: true });
 
       showToast(
-        isAccept
-          ? `Order #${order.orderNo} accepted and moved to History!`
-          : `Order #${order.orderNo} rejected and recorded in History.`
+        decisionResponse?.message ||
+          (isAccept
+            ? `Order #${order.orderNo} accepted and moved to History!`
+            : `Order #${order.orderNo} rejected and recorded in History.`)
       );
       setIncomingTab('history');
       setIncomingPage(1);
@@ -2065,18 +2067,19 @@ export default function ProductionPortal() {
     });
 
     const pendingCandidatesMap = new Map();
-    const pendingSource = Array.isArray(backendIncomingPending) && backendIncomingPending.length > 0
+    const pendingSource = Array.isArray(backendIncomingPending)
       ? backendIncomingPending
       : backendIncomingList;
 
+    // Keep all genuinely pending items returned by the authoritative backend even when
+    // an order has partial work orders already in Accepted History (e.g. multi-item orders).
     (Array.isArray(pendingSource) ? pendingSource : []).filter(Boolean).forEach((row) => {
       if (isPureTradingOrder(row) || !hasMfgItemsUtil(row)) return;
       const itemsList = Array.isArray(row.items || row.detailedItems) ? (row.items || row.detailedItems).filter(Boolean) : [];
       const soItems = itemsList.filter(i => !isTradingProduct(i.product || i, i));
       if (itemsList.length > 0 && soItems.length === 0) return;
       const key = String(row.orderNo || row.id || '');
-      const idStr = row.id ? String(row.id) : '';
-      if (key && !historyLookup.has(key) && (!idStr || !historyLookup.has(idStr)) && !pendingCandidatesMap.has(key)) {
+      if (key && !pendingCandidatesMap.has(key)) {
         pendingCandidatesMap.set(key, row);
       }
     });

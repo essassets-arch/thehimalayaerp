@@ -191,6 +191,36 @@ export class SequenceService {
   }
 
   /**
+   * Generates next Production Plan number (e.g. PP-0001).
+   * Concurrency-safe and collision-checked against existing DB records.
+   */
+  async generateProductionPlanNumber(
+    tx?: Prisma.TransactionClient,
+  ): Promise<string> {
+    const key = 'production_plan_number';
+    const prefix = 'PP-';
+
+    const runner = async (client: Prisma.TransactionClient) => {
+      let candidate = await this.generateNextWithTx(client, key, prefix, 4);
+      let exists = await client.productionPlan.findUnique({
+        where: { planNumber: candidate },
+        select: { id: true },
+      });
+
+      while (exists) {
+        candidate = await this.generateNextWithTx(client, key, prefix, 4);
+        exists = await client.productionPlan.findUnique({
+          where: { planNumber: candidate },
+          select: { id: true },
+        });
+      }
+      return candidate;
+    };
+
+    return tx ? runner(tx) : this.prisma.$transaction(runner);
+  }
+
+  /**
    * Generates next Work Order number (e.g. WO-2026-00001).
    * Concurrency-safe and collision-checked against existing DB records.
    */

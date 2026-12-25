@@ -96,4 +96,67 @@ describe('HttpReadCacheInterceptor', () => {
     expect(getCalls).toBe(2);
     expect(refreshed).toEqual({ items: [2] });
   });
+
+  it('never caches /production/incoming-orders or Cache-Control: no-store responses', async () => {
+    const interceptor = new HttpReadCacheInterceptor();
+    let incomingCalls = 0;
+
+    await lastValueFrom(
+      interceptor.intercept(makeContext('GET', '/api/v1/production/incoming-orders'), {
+        handle: () => {
+          incomingCalls += 1;
+          return of({ pending: [incomingCalls] });
+        },
+      }),
+    );
+    const secondIncoming = await lastValueFrom(
+      interceptor.intercept(makeContext('GET', '/api/v1/production/incoming-orders'), {
+        handle: () => {
+          incomingCalls += 1;
+          return of({ pending: [incomingCalls] });
+        },
+      }),
+    );
+    expect(incomingCalls).toBe(2);
+    expect(secondIncoming).toEqual({ pending: [2] });
+
+    let noStoreCalls = 0;
+    const makeNoStoreContext = () =>
+      ({
+        getType: () => 'http',
+        switchToHttp: () => ({
+          getRequest: () => ({
+            method: 'GET',
+            originalUrl: '/api/v1/production/dashboard',
+            url: '/api/v1/production/dashboard',
+            headers: {},
+            user: { sub: 'u1', role: 'PRODUCTION_PLANNER', companyId: 'comp-1' },
+          }),
+          getResponse: () => ({
+            headersSent: false,
+            getHeader: (name: string) =>
+              name.toLowerCase() === 'cache-control' ? 'no-store, no-cache' : undefined,
+          }),
+        }),
+      }) as any;
+
+    await lastValueFrom(
+      interceptor.intercept(makeNoStoreContext(), {
+        handle: () => {
+          noStoreCalls += 1;
+          return of({ fresh: noStoreCalls });
+        },
+      }),
+    );
+    const secondNoStore = await lastValueFrom(
+      interceptor.intercept(makeNoStoreContext(), {
+        handle: () => {
+          noStoreCalls += 1;
+          return of({ fresh: noStoreCalls });
+        },
+      }),
+    );
+    expect(noStoreCalls).toBe(2);
+    expect(secondNoStore).toEqual({ fresh: 2 });
+  });
 });

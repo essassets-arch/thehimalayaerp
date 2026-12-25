@@ -74,18 +74,23 @@ export class ProductionWorkflowController {
   async handleIncomingOrderDecision(
     @Body()
     dto: {
-      orderId: string;
+      orderId?: string;
       orderNo?: string;
+      productionPlanId?: string;
+      workOrderIds?: string[];
       action: string;
       remarks?: string;
     },
     @Req() req: any,
   ) {
+    const companyId = resolveTenantId(req) || undefined;
     const data = await this.workflowService.handleIncomingOrderDecision(
-      dto.orderId || dto.orderNo || '',
+      dto.orderId || dto.orderNo || dto.productionPlanId || '',
       dto.action,
       dto.remarks,
       req.user?.sub || 'system',
+      Array.isArray(dto.workOrderIds) ? dto.workOrderIds : undefined,
+      companyId,
     );
     return data;
   }
