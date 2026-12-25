@@ -1764,6 +1764,7 @@ model SalesInvoice {
   workflowState      WorkflowState?      @relation("InvoiceWorkflow", fields: [workflowStateId], references: [id])
 
   @@index([workflowStateId])
+  @@index([salesOrderId])
 }
 
 model CustomerPaymentAllocation {
@@ -2970,6 +2971,7 @@ model CustomerPayment {
 
   @@index([workflowStateId])
   @@index([salesOrderId])
+  @@index([receivedAt, customerId], map: "CustomerPayment_dashboard_received_date_idx")
 }
 
 model PaymentAllocation {
@@ -2982,6 +2984,7 @@ model PaymentAllocation {
   invoice   SalesInvoice    @relation(fields: [invoiceId], references: [id])
 
   @@unique([paymentId, invoiceId])
+  @@index([invoiceId, createdAt], map: "PaymentAllocation_invoice_date_idx")
 }
 
 model CustomerLedger {
