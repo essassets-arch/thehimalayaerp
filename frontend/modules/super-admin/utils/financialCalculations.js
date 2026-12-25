@@ -27,27 +27,33 @@ export function formatPercent(val) {
 }
 
 export function calculatePeriodDates(period, customStart = '', customEnd = '') {
-  const today = new Date();
+  // Use a UTC-backed calendar date for arithmetic on Indian business dates.
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date());
+  const value = type => Number(parts.find(part => part.type === type).value);
+  const calendarDate = (year, month, day) => new Date(Date.UTC(year, month, day));
+  const today = calendarDate(value('year'), value('month') - 1, value('day'));
   const dateOnly = (date) => date.toISOString().slice(0, 10);
-  const label = (from, to) => `${from.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })} – ${to.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}`;
-  const range = (from, to, compareLabel = 'vs Equivalent Previous Period') => ({ label: `${period}: ${label(from, to)}`, compareLabel, dateFrom: dateOnly(from), dateTo: dateOnly(to) });
-  const startOfWeek = (date) => { const result = new Date(date); result.setDate(result.getDate() - ((result.getDay() + 6) % 7)); result.setHours(0, 0, 0, 0); return result; };
-  const startOfFinancialYear = (date) => new Date(date.getFullYear() - (date.getMonth() < 3 ? 1 : 0), 3, 1);
-  const endOfDay = (date) => { const result = new Date(date); result.setHours(23, 59, 59, 999); return result; };
+  const label = (from, to) => `${from.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })} – ${to.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })}`;
+  const range = (from, to, compareLabel = 'vs Prior Period of Equal Length') => ({ label: `${period}: ${label(from, to)}`, compareLabel, dateFrom: dateOnly(from), dateTo: dateOnly(to) });
+  const startOfWeek = (date) => { const result = new Date(date); result.setUTCDate(result.getUTCDate() - ((result.getUTCDay() + 6) % 7)); result.setUTCHours(0, 0, 0, 0); return result; };
+  const startOfFinancialYear = (date) => calendarDate(date.getUTCFullYear() - (date.getUTCMonth() < 3 ? 1 : 0), 3, 1);
+  const endOfDay = (date) => { const result = new Date(date); result.setUTCHours(23, 59, 59, 999); return result; };
   switch (period) {
-    case 'All Time': return range(new Date(2020, 0, 1), today, 'vs All Time');
+    case 'All Time': return range(calendarDate(2020, 0, 1), today, 'vs All Time');
     case 'Today': return range(today, today, 'vs Yesterday');
-    case 'Yesterday': { const day = new Date(today); day.setDate(day.getDate() - 1); return range(day, day, 'vs Previous Day'); }
+    case 'Yesterday': { const day = new Date(today); day.setUTCDate(day.getUTCDate() - 1); return range(day, day, 'vs Previous Day'); }
     case 'This Week': { const from = startOfWeek(today); return range(from, today, 'vs Previous Week'); }
-    case 'Last Week': { const to = new Date(startOfWeek(today)); to.setDate(to.getDate() - 1); const from = startOfWeek(to); return range(from, endOfDay(to), 'vs Previous Week'); }
-    case 'This Month': return range(new Date(today.getFullYear(), today.getMonth(), 1), today, 'vs Previous Month');
-    case 'Last Month': return range(new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 0), 'vs Previous Month');
-    case 'This Quarter': { const firstMonth = Math.floor(today.getMonth() / 3) * 3; return range(new Date(today.getFullYear(), firstMonth, 1), new Date(today.getFullYear(), firstMonth + 3, 0), 'vs Previous Quarter'); }
-    case 'Last Quarter': { const firstMonth = Math.floor(today.getMonth() / 3) * 3 - 3; return range(new Date(today.getFullYear(), firstMonth, 1), new Date(today.getFullYear(), firstMonth + 3, 0), 'vs Previous Quarter'); }
-    case 'This Financial Year': { const from = startOfFinancialYear(today); return range(from, new Date(from.getFullYear() + 1, 2, 31), `FY ${from.getFullYear()}-${String(from.getFullYear() + 1).slice(-2)}`); }
-    case 'Last Financial Year': { const thisFy = startOfFinancialYear(today); const from = new Date(thisFy.getFullYear() - 1, 3, 1); return range(from, new Date(thisFy.getFullYear(), 2, 31), `FY ${from.getFullYear()}-${String(thisFy.getFullYear()).slice(-2)}`); }
-    case 'Custom Date Range': { const from = new Date(`${customStart}T00:00:00`); const to = new Date(`${customEnd}T00:00:00`); return range(from, to); }
-    default: return range(new Date(today.getFullYear(), today.getMonth(), 1), today);
+    case 'Last Week': { const to = new Date(startOfWeek(today)); to.setUTCDate(to.getUTCDate() - 1); const from = startOfWeek(to); return range(from, endOfDay(to), 'vs Previous Week'); }
+    case 'This Month': return range(calendarDate(today.getUTCFullYear(), today.getUTCMonth(), 1), today);
+    case 'Last Month': return range(calendarDate(today.getUTCFullYear(), today.getUTCMonth() - 1, 1), calendarDate(today.getUTCFullYear(), today.getUTCMonth(), 0), 'vs Previous Month');
+    case 'This Quarter': { const firstMonth = Math.floor(today.getUTCMonth() / 3) * 3; return range(calendarDate(today.getUTCFullYear(), firstMonth, 1), calendarDate(today.getUTCFullYear(), firstMonth + 3, 0), 'vs Previous Quarter'); }
+    case 'Last Quarter': { const firstMonth = Math.floor(today.getUTCMonth() / 3) * 3 - 3; return range(calendarDate(today.getUTCFullYear(), firstMonth, 1), calendarDate(today.getUTCFullYear(), firstMonth + 3, 0), 'vs Previous Quarter'); }
+    case 'This Financial Year': { const from = startOfFinancialYear(today); return range(from, calendarDate(from.getUTCFullYear() + 1, 2, 31), `FY ${from.getUTCFullYear()}-${String(from.getUTCFullYear() + 1).slice(-2)}`); }
+    case 'Last Financial Year': { const thisFy = startOfFinancialYear(today); const from = calendarDate(thisFy.getUTCFullYear() - 1, 3, 1); return range(from, calendarDate(thisFy.getUTCFullYear(), 2, 31), `FY ${from.getUTCFullYear()}-${String(thisFy.getUTCFullYear()).slice(-2)}`); }
+    case 'Custom Date Range': { const from = new Date(`${customStart}T00:00:00Z`); const to = new Date(`${customEnd}T00:00:00Z`); return range(from, to); }
+    default: return range(calendarDate(today.getUTCFullYear(), today.getUTCMonth(), 1), today);
   }
   /* legacy static ranges retained below only for source-history context
   switch (period) {

@@ -29,20 +29,23 @@ interface WorkOrder {
   workOrderNumber?: string;
   orderNo?: string;
   orderNumber?: string;
+  salesOrder?: { orderNumber?: string } | null;
   productionPlan?: {
+    salesOrderId?: string | null;
     salesOrder?: {
       orderNumber?: string;
       customer?: { companyName: string };
-    };
-  };
+    } | null;
+  } | null;
   salesOrderItem?: {
     productNameSnapshot?: string;
     product?: { name?: string; code?: string; size?: string; capacity?: string };
   } | null;
+  product?: { name?: string } | null;
   productName?: string;
-  quantity?: number;
-  producedQuantity?: number;
-  producedQty?: number;
+  quantity?: number | string;
+  producedQuantity?: number | string;
+  producedQty?: number | string;
   status?: string;
   workflowStatus?: string;
   startedAt?: string | null;
@@ -53,17 +56,34 @@ interface WorkOrder {
   supervisorName?: string | null;
   machineId?: string | null;
   batchNumber?: string | null;
-  notes?: any;
+  notes?: string | Record<string, unknown> | null;
   customerName?: string;
   workflowState?: { name: string; code?: string } | null;
 }
+
+interface CompletedWorkOrder extends WorkOrder {
+  resolvedSoNumber: string;
+  resolvedProductName: string;
+}
+
+interface SalesOrderReference {
+  id: string;
+  orderNumber?: string;
+  orderNo?: string;
+  items?: Array<{
+    productNameSnapshot?: string;
+    product?: { name?: string } | null;
+  }>;
+}
+
+type OrderListResponse<T> = T[] | { data?: T[] };
 
 export default function CompletedOrdersPage() {
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'QC_PENDING' | 'QC_PASSED' | 'DISPATCHED'>('ALL');
   const [dateFilter, setDateFilter] = useState<'ALL' | 'TODAY' | 'WEEK' | 'MONTH'>('ALL');
-  const [selectedOrder, setSelectedOrder] = useState<WorkOrder | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<CompletedWorkOrder | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
 
@@ -71,21 +91,23 @@ export default function CompletedOrdersPage() {
     setCurrentPage(1);
   }, [search, statusFilter, dateFilter]);
 
-  const { data, isLoading, refetch, isRefetching } = useQuery({
+  const { data, isLoading, refetch, isRefetching } = useQuery<CompletedWorkOrder[]>({
     queryKey: ['work-orders-completed-rich'],
     queryFn: async () => {
       const [woRes, soRes] = await Promise.allSettled([
-        backendFetch<WorkOrder[]>('/api/backend/production/work-orders'),
-        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=200')
+        backendFetch<OrderListResponse<WorkOrder>>('/api/backend/production/work-orders'),
+        backendFetch<OrderListResponse<SalesOrderReference>>('/api/backend/sales/orders?page=1&pageSize=200')
       ]);
 
-      const rawWorkOrders = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : [];
+      const rawWorkOrders = woRes.status === 'fulfilled'
+        ? (Array.isArray(woRes.value) ? woRes.value : woRes.value?.data ?? [])
+        : [];
       const rawSalesOrders = soRes.status === 'fulfilled'
-        ? (Array.isArray(soRes.value) ? soRes.value : soRes.value?.data || [])
+        ? (Array.isArray(soRes.value) ? soRes.value : soRes.value?.data ?? [])
         : [];
 
       // Filter to completed manufacturing batches
-      const completedList = rawWorkOrders.filter((wo: any) => {
+      const completedList = rawWorkOrders.filter((wo) => {
         const s = String(wo.status || wo.workflowStatus || wo.workflowState?.code || '').toUpperCase();
         return (
           wo.completedAt != null ||
@@ -94,7 +116,7 @@ export default function CompletedOrdersPage() {
       });
 
       // Enrich with sales order metadata if available
-      return completedList.map((wo: any) => {
+      return completedList.map((wo) => {
         const soNumber =
           wo.productionPlan?.salesOrder?.orderNumber ||
           wo.salesOrder?.orderNumber ||
@@ -102,7 +124,7 @@ export default function CompletedOrdersPage() {
           wo.orderNumber ||
           '';
 
-        const matchedSO = rawSalesOrders.find((so: any) =>
+        const matchedSO = rawSalesOrders.find((so) =>
           String(so.orderNumber || so.orderNo || so.id) === String(soNumber) ||
           String(so.id) === String(wo.productionPlan?.salesOrderId)
         );
@@ -128,7 +150,7 @@ export default function CompletedOrdersPage() {
   // Filter logic
   const filteredData = useMemo(() => {
     const list = Array.isArray(data) ? data : [];
-    return list.filter((wo: any) => {
+    return list.filter((wo) => {
       // Search
       const matchSearch = matchesSmartSearch(
         [wo.resolvedProductName, wo.workOrderNumber || wo.id, wo.resolvedSoNumber],
@@ -183,12 +205,12 @@ export default function CompletedOrdersPage() {
     const avgHours = Math.floor(avgDurationMins / 60);
     const avgMins = avgDurationMins % 60;
 
-    const qcPendingCount = list.filter((wo: any) => {
+    const qcPendingCount = list.filter((wo) => {
       const s = String(wo.status || wo.workflowStatus || '').toUpperCase();
       return s.includes('QC_PENDING') || s.includes('COMPLETED') || s === 'TESTING';
     }).length;
 
-    const qcPassedCount = list.filter((wo: any) => {
+    const qcPassedCount = list.filter((wo) => {
       const s = String(wo.status || wo.workflowStatus || '').toUpperCase();
       return s.includes('QC_PASSED') || s.includes('APPROVED') || s.includes('READY') || s.includes('DISPATCH');
     }).length;
@@ -206,7 +228,7 @@ export default function CompletedOrdersPage() {
   const handleExportCSV = () => {
     if (filteredData.length === 0) return;
     const headers = ['Work Order No', 'Order ID', 'Product', 'Produced Qty', 'Started At', 'Completed At', 'Duration (Mins)', 'Status'];
-    const rows = filteredData.map((wo: any) => [
+    const rows = filteredData.map((wo) => [
       wo.workOrderNumber || wo.id,
       wo.resolvedSoNumber,
       `"${(wo.resolvedProductName || '').replace(/"/g, '""')}"`,
@@ -227,7 +249,7 @@ export default function CompletedOrdersPage() {
     document.body.removeChild(link);
   };
 
-  const renderStatusBadge = (wo: any) => {
+  const renderStatusBadge = (wo: WorkOrder) => {
     const raw = String(wo.workflowState?.code || wo.status || wo.workflowStatus || '').toUpperCase();
     if (raw.includes('QC_PASSED') || raw.includes('APPROVED') || raw.includes('READY_FOR_DISPATCH')) {
       return (
@@ -434,7 +456,7 @@ export default function CompletedOrdersPage() {
                 </tr>
               </thead>
               <tbody>
-                {paginatedData.map((wo: any) => {
+                {paginatedData.map((wo) => {
                   const startedStr = wo.startedAt ? new Date(wo.startedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
                   const completedStr = wo.completedAt ? new Date(wo.completedAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
                   const durationMins = Number(wo.duration) || 120;

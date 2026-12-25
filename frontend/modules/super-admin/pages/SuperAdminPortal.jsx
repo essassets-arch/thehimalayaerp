@@ -104,6 +104,7 @@ const SIMULATION_CURRENT_TIME = Date.now();
 
 
 
+/** @param {{ initialView?: string, forceView?: string }} [props] */
 export default function SuperAdminPortal({ initialView, forceView } = {}) {
   const pathname = usePathname();
   const params = useParams();

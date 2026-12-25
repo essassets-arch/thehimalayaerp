@@ -193,10 +193,14 @@ test.describe('Attendance — Global Real-Time Device GPS Location & Zero Fallba
 
       // Mock navigator.geolocation to simulate PERMISSION_DENIED (code: 1)
       navigator.geolocation.getCurrentPosition = function (_success, error) {
-        const err = new Error('User denied Geolocation') as any;
-        err.code = 1; // PERMISSION_DENIED
-        err.PERMISSION_DENIED = 1;
-        setTimeout(() => error(err), 50);
+        const denied: GeolocationPositionError = {
+          code: 1,
+          message: 'User denied Geolocation',
+          PERMISSION_DENIED: 1,
+          POSITION_UNAVAILABLE: 2,
+          TIMEOUT: 3,
+        };
+        setTimeout(() => error?.(denied), 50);
       };
     });
 

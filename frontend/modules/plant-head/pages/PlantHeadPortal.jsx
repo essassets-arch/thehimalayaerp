@@ -310,6 +310,7 @@ const normalizeIncomingOrder = (order, sourceQuotation, userMap = {}) => {
   };
 };
 
+/** @param {{ overrideView?: string }} [props] */
 export default function PlantHeadPortal({ overrideView } = {}) {
   const pathname = usePathname();
   const params = useParams();

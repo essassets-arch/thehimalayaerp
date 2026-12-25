@@ -39,6 +39,7 @@ import { getBackendAssetUrl } from "@/lib/assetUrl";
 import { useAuthStore } from "@/store/authStore";
 import { isTradingProduct } from "@/shared/utils/dispatchCategory";
 import PaginationControl from "@/shared/components/PaginationControl";
+import type { OrderQuotationContact } from "@/types/order-contact";
 import styles from "./delivery.module.css";
 
 /* ── Types ───────────────────────────────────────────────────────────── */
@@ -60,6 +61,8 @@ interface SalesOrder {
   confirmedAt?: string | null;
   createdAt?: string | null;
   customer?: Customer;
+  quotation?: OrderQuotationContact | null;
+  sourceQuotation?: OrderQuotationContact | null;
   customerName?: string;
   salesExecutive?: any;
   salesperson?: string;

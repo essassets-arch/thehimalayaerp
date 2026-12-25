@@ -940,7 +940,7 @@ export function CreateSalaryStructureView({
                   </span>
                   <button
                     type="button"
-                    onClick={fetchAttendance}
+                    onClick={() => fetchAttendance()}
                     disabled={loadingAttendance}
                     className="ctc-btn-toggle-matrix"
                     title="Refresh attendance records from HR roster"

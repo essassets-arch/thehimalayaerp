@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { RefreshCw, LucideIcon } from "lucide-react";
+import { RefreshCw, type LucideIcon } from "lucide-react";
 
 interface StatItem {
   label: string;

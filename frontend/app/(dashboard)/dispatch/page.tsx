@@ -27,7 +27,7 @@ interface Dispatch {
   dispatchNo: string;
   salesOrder: {
     orderNumber: string;
-    customer: { companyName: string };
+    customer?: { companyName?: string | null; name?: string | null } | null;
   };
   createdAt: string;
   workflowState: {

@@ -155,7 +155,7 @@ interface PendingOrderGroup {
   salesOrderId?: string;
   totalQty: number;
   totalOrderedQty?: number;
-  totalDispatchedQty?: number;
+  totalDispatchedQty: number;
   isPartiallyDispatched?: boolean;
   items: UnifiedPendingDispatchItem[];
 }

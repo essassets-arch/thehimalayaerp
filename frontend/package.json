@@ -8,7 +8,7 @@
         "build": "npm run generate:firebase-sw && next build",
         "start": "next start",
         "lint": "next lint",
-        "type-check": "tsc --noEmit",
+        "type-check": "tsc --noEmit && tsc -p tsconfig.tests.json --noEmit",
         "test:browser:seed-products": "playwright test tests/browser/certification/seed/product-picker.spec.ts --project=desktop-chromium",
         "test:browser:auth": "playwright test tests/browser/auth --project=desktop-chromium",
         "test:browser:sales": "playwright test tests/browser/certification/sales-order --project=desktop-chromium",

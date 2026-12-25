@@ -5,4 +5,3 @@ import ProductionPortal from '../../../../modules/production/pages/ProductionPor
 export default function Page() {
   return <ProductionPortal />;
 }
-

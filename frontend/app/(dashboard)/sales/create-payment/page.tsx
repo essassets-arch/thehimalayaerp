@@ -220,24 +220,6 @@ function CreatePaymentForm() {
             }
 
             const store = useERPStore.getState();
-            if (typeof store.recordSalesPayment === 'function') {
-                try {
-                    store.recordSalesPayment({
-                        orderId: targetOrderId,
-                        orderNo: targetOrderNo,
-                        customerName: customerName,
-                        amount: numericAmount,
-                        paymentMode,
-                        referenceNumber: referenceNumber.trim(),
-                        remarks: remarks.trim(),
-                        proofUrl,
-                        status: 'AWAITING_FINANCE_VERIFICATION'
-                    });
-                } catch (e) {
-                    console.warn('Store recordSalesPayment fallback:', e);
-                }
-            }
-
             const confirmationRecord = {
                 id: `PC-${Date.now()}`,
                 orderId: targetOrderId,

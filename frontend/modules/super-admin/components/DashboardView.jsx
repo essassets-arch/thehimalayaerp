@@ -95,6 +95,7 @@ export default function DashboardView({
   const { period, startDate, endDate, activeDates, filters } = useSuperAdminFilter();
   const [mounted, setMounted] = useState(false);
   const [backendStats, setBackendStats] = useState(null);
+  const [availableBranches, setAvailableBranches] = useState([]);
   const [loadingStats, setLoadingStats] = useState(true);
   const [statsError, setStatsError] = useState(null);
   const [retryCounter, setRetryCounter] = useState(0);
@@ -117,6 +118,7 @@ export default function DashboardView({
 
     async function fetchDashboardStats() {
       setLoadingStats(true);
+      setBackendStats(null);
       setStatsError(null);
       try {
         const queryParams = new URLSearchParams();
@@ -129,9 +131,12 @@ export default function DashboardView({
         const res = await backendFetch(url, { cacheTtlMs: 5000 });
         if (!isCancelled && res) {
           const data = res.data || res;
-          if (data && (data.financial || data.kpis || data.monthlyPerformance)) {
+          if (data?.financial && data?.operational) {
             setBackendStats(data);
+            setAvailableBranches(data.branches || []);
             setLastRefreshedAt(new Date());
+          } else {
+            throw new Error("The dashboard API did not return a complete result.");
           }
         }
       } catch (err) {
@@ -160,7 +165,7 @@ export default function DashboardView({
     const totalExpense = f.totalExpense ?? k.totalBusinessExpense ?? 0;
     const outstanding = f.outstanding ?? k.outstandingReceivables ?? 0;
     const overdue = f.overdue ?? k.overdueAmount ?? 0;
-    const netProfit = f.totalSales !== undefined ? (f.totalSales - totalExpense) : (k.estimatedNetProfit ?? 0);
+    const netProfit = k.estimatedNetProfit ?? (totalSales - totalExpense);
     const profitMargin = totalSales > 0 ? Number(((netProfit / totalSales) * 100).toFixed(1)) : 0;
     const collectionEfficiency = totalSales > 0 ? Number(((paymentReceived / totalSales) * 100).toFixed(1)) : 0;
 
@@ -172,6 +177,7 @@ export default function DashboardView({
       collectionEfficiency,
       outstandingReceivables: outstanding,
       overdueAmount: overdue,
+      receivablesAsOf: f.receivablesAsOf,
       pendingInvoicesCount: f.pendingInvoices ?? k.pendingInvoicesCount ?? 0,
       activeCustomersCount: f.debtorCustomers ?? k.activeCustomersCount ?? 0,
       totalBusinessExpense: totalExpense,
@@ -211,6 +217,7 @@ export default function DashboardView({
       salesDispatchTrendData: backendStats?.salesDispatchTrendData || [],
       expenseBreakdown: backendStats?.expenseBreakdown || [],
       departmentCosts: backendStats?.departmentCosts || [],
+      orderProfitabilityByFilter: backendStats?.orderProfitabilityByFilter,
       orderProfitability: backendStats?.orderProfitability || [],
       topCustomers: backendStats?.topCustomers || [],
       topProductsData: backendStats?.topProductsData || [],
@@ -237,6 +244,9 @@ export default function DashboardView({
   }, [fin.recentOrders, orderSearch, selectedOrderStage]);
 
   const filteredProfitabilityList = useMemo(() => {
+    if (fin.orderProfitabilityByFilter) {
+      return fin.orderProfitabilityByFilter[profitabilityTab] || [];
+    }
     return (fin.orderProfitability || []).filter(item => {
       if (profitabilityTab === 'All') return true;
       if (profitabilityTab === 'Most Profitable') return item.margin >= 30;
@@ -244,7 +254,7 @@ export default function DashboardView({
       if (profitabilityTab === 'High Transport') return item.category === 'High Transport' || (Number(item.directCost) > 10000);
       return true;
     });
-  }, [fin.orderProfitability, profitabilityTab]);
+  }, [fin.orderProfitability, fin.orderProfitabilityByFilter, profitabilityTab]);
 
   const handleNavigate = (view, sub) => {
     if (onNavigateView) {
@@ -312,13 +322,13 @@ export default function DashboardView({
         title="Business Command Filter Control"
         showBranch={true}
         filterOptions={{
-          branches: backendStats?.branches || []
+          branches: availableBranches
         }}
       />
 
       {/* Temporary Error Notice */}
-      {statsError && !backendStats && (
-        <div style={{
+      {statsError && (
+        <div role="alert" style={{
           background: '#fef2f2',
           border: '1px solid #fecaca',
           color: '#b91c1c',
@@ -352,6 +362,8 @@ export default function DashboardView({
         </div>
       )}
 
+      {loadingStats && !backendStats && <p role="status">Loading dashboard metrics…</p>}
+      {backendStats && <>
       {/* 2. Executive Action Hub: Super Admin Approvals & Critical Items */}
       <section className="executive-action-hub" style={{ marginBottom: '22px' }}>
         <div className="sa-section-header" style={{ marginBottom: '12px' }}>
@@ -360,7 +372,7 @@ export default function DashboardView({
             <h2 className="sa-section-title">Executive Action Hub & Approvals</h2>
           </div>
           <span className="dashboard-badge badge-danger">
-            {fin.pendingApprovals.totalCount + fin.executiveAlerts.length} Action Items Active
+            {fin.pendingApprovals.totalCount + fin.executiveAlerts.filter(alert => !['po-approvals', 'salary-approvals', 'download-approvals'].includes(alert.id)).length} Action Items Active
           </span>
         </div>
 
@@ -583,12 +595,12 @@ export default function DashboardView({
           <div className="sa-card-val-row">
             <span className="sa-card-val">{formatCurrency(fin.totalSalesVal)}</span>
           </div>
-          <div className="sa-card-subtext">{fin.totalOrdersCount} Confirmed Invoiced Orders</div>
+          <div className="sa-card-subtext">{fin.totalOrdersCount} Orders With Posted Invoices</div>
           <div className="sa-card-footer">
             <span className={fin.salesGrowthPercent !== null && fin.salesGrowthPercent < 0 ? "kpi-danger" : "kpi-success"}>
               {fin.salesGrowthPercent !== null
                 ? `${fin.salesGrowthPercent >= 0 ? '↑ +' : '↓ '}${fin.salesGrowthPercent}% vs Prior Period`
-                : '100% Calculated Database Total'}
+                : 'Posted and paid invoices'}
             </span>
           </div>
         </div>
@@ -607,13 +619,13 @@ export default function DashboardView({
           <div className="sa-card-subtext">Finance-Verified Cash Realized</div>
           <div className="sa-card-footer">
             <span className="kpi-success" style={{ fontWeight: 700 }}>
-              ★ {fin.collectionEfficiency}% Cash Realization Rate
+              {fin.collectionEfficiency}% of Period Invoiced Sales
             </span>
           </div>
         </div>
 
         {/* Outstanding Receivables */}
-        <div className="sa-financial-card" style={{ '--kpi-accent': '#f43f5e', borderTop: '4px solid #f43f5e' }}>
+        <div className="sa-financial-card" title={fin.receivablesAsOf ? `As of ${fin.receivablesAsOf}` : undefined} style={{ '--kpi-accent': '#f43f5e', borderTop: '4px solid #f43f5e' }}>
           <div className="sa-card-top">
             <span className="sa-card-label">Outstanding Receivables</span>
             <div className="sa-card-icon" style={{ color: '#f43f5e', background: 'rgba(244, 63, 94, 0.1)' }}>
@@ -623,7 +635,10 @@ export default function DashboardView({
           <div className="sa-card-val-row">
             <span className="sa-card-val">{formatCurrency(fin.outstandingReceivables)}</span>
           </div>
-          <div className="sa-card-subtext">{fin.pendingInvoicesCount} Invoices Across {fin.activeCustomersCount} Clients</div>
+          <div className="sa-card-subtext">
+            {fin.pendingInvoicesCount} open invoices across {fin.activeCustomersCount} customers
+            {fin.receivablesAsOf && ` as of ${fin.receivablesAsOf}`}
+          </div>
           <div className="sa-card-footer">
             <span className={fin.overdueAmount > 0 ? "kpi-danger" : "kpi-success"}>
               {fin.overdueAmount > 0 ? `⚠️ ${formatCurrency(fin.overdueAmount)} Overdue` : 'Zero Overdue Debt'}
@@ -642,7 +657,7 @@ export default function DashboardView({
           <div className="sa-card-val-row">
             <span className="sa-card-val">{formatCurrency(fin.totalBusinessExpense)}</span>
           </div>
-          <div className="sa-card-subtext">Finance Expenses + Approved Claims + Freight</div>
+          <div className="sa-card-subtext">Recorded Finance Expenses and Paid or Approved Claims</div>
           <div className="sa-card-footer">
             <span className="kpi-warning">ERP Tracked Outflows Only</span>
           </div>
@@ -651,7 +666,7 @@ export default function DashboardView({
         {/* Net Operating Profit */}
         <div className="sa-financial-card" style={{ '--kpi-accent': '#6366f1', borderTop: '4px solid #6366f1' }}>
           <div className="sa-card-top">
-            <span className="sa-card-label">Estimated Net Operating Margin</span>
+            <span className="sa-card-label">Sales Less Tracked Expenses</span>
             <div className="sa-card-icon" style={{ color: '#6366f1', background: 'rgba(99, 102, 241, 0.1)' }}>
               <Lucide.TrendingUp size={16} />
             </div>
@@ -661,10 +676,10 @@ export default function DashboardView({
               {formatCurrency(fin.estimatedNetProfit)}
             </span>
           </div>
-          <div className="sa-card-subtext">Net Sales After Operating Outflows</div>
+          <div className="sa-card-subtext">Invoiced Sales Less Recorded Expenses</div>
           <div className="sa-card-footer">
             <span className={fin.profitMarginPercent >= 20 ? 'kpi-success' : fin.profitMarginPercent >= 0 ? 'kpi-warning' : 'kpi-danger'}>
-              {fin.profitMarginPercent}% Operating Margin
+              {fin.profitMarginPercent}% of Invoiced Sales
             </span>
           </div>
         </div>
@@ -1049,8 +1064,8 @@ export default function DashboardView({
         <div className="dashboard-card" style={{ gridColumn: 'span 6', padding: '20px' }}>
           <div className="card-header" style={{ marginBottom: '14px' }}>
             <div className="card-heading">
-              <h3 className="card-title">Top Revenue Products</h3>
-              <p className="card-subtitle">Product sales contribution ({formatCurrency(fin.totalSalesVal)})</p>
+              <h3 className="card-title">Top Products by Booked Sales</h3>
+              <p className="card-subtitle">Share of booked order value</p>
             </div>
             <span className="dashboard-badge badge-info">Top 5 Items</span>
           </div>
@@ -1103,8 +1118,8 @@ export default function DashboardView({
         <div className="dashboard-card" style={{ padding: '20px' }}>
           <div className="card-header" style={{ flexWrap: 'wrap', gap: '12px', marginBottom: '16px' }}>
             <div>
-              <h3 className="card-title">Realized Gross Margin per Confirmed Order</h3>
-              <p className="card-subtitle">Invoiced Value minus Direct Freight & Transport costs</p>
+              <h3 className="card-title">Recent Booked Order Value After Freight</h3>
+              <p className="card-subtitle">Latest 15 matching orders by order date</p>
             </div>
 
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
@@ -1137,9 +1152,9 @@ export default function DashboardView({
                   <th>Customer</th>
                   <th>Item Description</th>
                   <th>Qty</th>
-                  <th>Invoiced Value</th>
+                  <th>Booked Value</th>
                   <th>Freight / Cost</th>
-                  <th>Gross Profit</th>
+                  <th>Value After Freight</th>
                   <th>Margin %</th>
                   <th>Category</th>
                 </tr>
@@ -1148,7 +1163,7 @@ export default function DashboardView({
                 {filteredProfitabilityList.length === 0 ? (
                   <tr>
                     <td colSpan={9} style={{ textAlign: 'center', padding: '32px', color: '#64748b' }}>
-                      No order profitability data available for the selected period.
+                      No orders match this filter in the selected period.
                     </td>
                   </tr>
                 ) : (
@@ -1397,9 +1412,12 @@ export default function DashboardView({
               {/* Real Order Items Specs */}
               <div>
                 <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', fontWeight: '800', color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Invoiced Line Items & Specifications
+                  Order Line Items & Specifications
                 </h4>
 
+                {selectedSpecOrder.totalItemCount > selectedSpecOrder.items.length && (
+                  <p>Showing {selectedSpecOrder.items.length} of {selectedSpecOrder.totalItemCount} line items.</p>
+                )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                   {(selectedSpecOrder.items && selectedSpecOrder.items.length > 0) ? (
                     selectedSpecOrder.items.map((it, idx) => (
@@ -1476,6 +1494,7 @@ export default function DashboardView({
         </div>
       )}
 
+      </>}
     </main>
   );
 }

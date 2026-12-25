@@ -14,7 +14,7 @@ function isValidUuid(id: string | null | undefined): boolean {
 
 export type ForwardBackendRequestOptions = {
   path: string;
-  method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
+  method: 'GET' | 'HEAD' | 'POST' | 'PATCH' | 'DELETE' | 'PUT';
   body?: unknown | FormData;
   query?: URLSearchParams;
   idempotencyKey?: string;
@@ -74,10 +74,11 @@ export async function forwardBackendRequest(
       });
     }
 
-    const isMultipart = body instanceof FormData;
+    const acceptsBody = method !== 'GET' && method !== 'HEAD';
+    const isMultipart = acceptsBody && body instanceof FormData;
     const incomingHeaders = options.headers || {};
     const headers: Record<string, string> = {
-      ...(!isMultipart && method !== 'GET' && method !== 'HEAD' && body !== undefined && { 'Content-Type': 'application/json' }),
+      ...(!isMultipart && acceptsBody && body !== undefined && { 'Content-Type': 'application/json' }),
       ...incomingHeaders,
       'X-Request-ID': requestId,
     };
@@ -107,7 +108,7 @@ export async function forwardBackendRequest(
         cache: 'no-store',
       };
 
-      if (body !== undefined && method !== 'GET') {
+      if (body !== undefined && acceptsBody) {
         fetchOptions.body =
           isMultipart
             ? (body as FormData)

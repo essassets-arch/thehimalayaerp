@@ -159,7 +159,8 @@ const financeMenu = {
 // triggering an infinite re-render loop.
 const EMPTY_ARRAY = [];
 
-export default function FinancePortal({ initialView, forceView }) {
+/** @param {{ initialView?: string, forceView?: string }} [props] */
+export default function FinancePortal({ initialView, forceView } = {}) {
   const __nextParams = useParams();
   const pathname = usePathname();
   const nextSearchParams = useSearchParams();

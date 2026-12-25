@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from './helpers/prisma';
 
 const PG_DATABASE_URL =
   process.env.EXTERNAL_TEST_STACK === 'true'

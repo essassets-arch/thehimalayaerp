@@ -1,4 +1,4 @@
-import { Prisma, PrismaClient, SalesOrderStatus, SampleStatus, CustomerStatus, LeadSource, InvoiceStatus } from '@prisma/client';
+import { Prisma, PrismaClient, SalesOrderStatus, SampleStatus, CustomerStatus, LeadSource, InvoiceStatus } from '../../helpers/prisma';
 
 export interface SalesTestContext {
   companyId: string;

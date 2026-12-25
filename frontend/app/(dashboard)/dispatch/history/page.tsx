@@ -39,6 +39,7 @@ import { backendFetch } from "@/lib/backendFetch";
 import { getBackendAssetUrl, downloadAssetFile } from "@/lib/assetUrl";
 import { useAuthStore } from "@/store/authStore";
 import { isTradingProduct, normalizeDispatchCategory } from "@/shared/utils/dispatchCategory";
+import type { OrderQuotationContact } from "@/types/order-contact";
 import styles from "./history.module.css";
 
 interface Product {
@@ -92,12 +93,12 @@ interface SalesOrder {
   freightAmount?: number | string;
   expectedTransportationCost?: number | string;
   customer?: Customer;
-  sourceQuotation?: {
+  quotation?: OrderQuotationContact | null;
+  sourceQuotation?: (OrderQuotationContact & {
     expectedTransportationCost?: number | string;
     transportCharge?: number | string;
     freightAmount?: number | string;
-    lead?: any;
-  };
+  }) | null;
 }
 
 interface Dispatch {
