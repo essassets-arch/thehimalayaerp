@@ -75,13 +75,20 @@ export default function CompletedOrdersPage() {
     queryKey: ['work-orders-completed-rich'],
     queryFn: async () => {
       const [woRes, soRes] = await Promise.allSettled([
-        backendFetch<WorkOrder[]>('/api/backend/production/work-orders'),
-        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=200')
+        backendFetch<any>(
+          '/api/backend/production/work-orders?status=COMPLETED,QC_PENDING,QC_APPROVED,READY_FOR_DISPATCH,DISPATCHED&limit=300',
+        ),
+        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=200'),
       ]);
 
-      const rawWorkOrders = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : [];
+      const rawWoPayload = woRes.status === 'fulfilled' ? woRes.value : [];
+      const rawWorkOrders: WorkOrder[] = Array.isArray(rawWoPayload)
+        ? rawWoPayload
+        : (Array.isArray(rawWoPayload?.items)
+          ? rawWoPayload.items
+          : (Array.isArray(rawWoPayload?.data) ? rawWoPayload.data : []));
       const rawSalesOrders = soRes.status === 'fulfilled'
-        ? (Array.isArray(soRes.value) ? soRes.value : soRes.value?.data || [])
+        ? (Array.isArray(soRes.value) ? soRes.value : (soRes.value as any)?.data || [])
         : [];
 
       // Filter to completed manufacturing batches

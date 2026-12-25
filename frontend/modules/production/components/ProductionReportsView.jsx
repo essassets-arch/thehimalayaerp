@@ -108,7 +108,7 @@ export default function ProductionReportsView() {
       const reportCache = { cacheTtlMs: 30_000 };
       const [dashRes, woRes, dailyRes, testRes, qcInspRes, matRes] = await Promise.all([
         backendFetch('/api/backend/production/dashboard', reportCache).catch(() => null),
-        backendFetch('/api/backend/production/work-orders', reportCache).catch(() => null),
+        backendFetch('/api/backend/production/work-orders?limit=500', reportCache).catch(() => null),
         backendFetch('/api/backend/production/daily-reports?limit=1000', reportCache).catch(() => null),
         backendFetch('/api/backend/production/testing', reportCache).catch(() => null),
         backendFetch('/api/backend/qc/inspections', reportCache).catch(() => null),
@@ -117,10 +117,12 @@ export default function ProductionReportsView() {
 
       if (dashRes) setDashboardData(dashRes);
 
-      // 1. Work Orders
+      // 1. Work Orders (support paginated { items, data } or plain array response)
       const woList = Array.isArray(woRes)
         ? woRes
-        : (Array.isArray(woRes?.data) ? woRes.data : (dashRes?.recentWorkOrders || []));
+        : (Array.isArray(woRes?.items)
+          ? woRes.items
+          : (Array.isArray(woRes?.data) ? woRes.data : (dashRes?.recentWorkOrders || [])));
       setWorkOrders(woList);
 
       // 2. Daily Shift Reports
@@ -282,14 +284,22 @@ export default function ProductionReportsView() {
   /* ── Dynamic KPI Stats Calculation ── */
   const kpiStats = useMemo(() => {
     const totalWO = workOrdersList.length;
+    const isWoCompleted = (wo) => {
+      const ps = String(wo.productionStatus || '').toUpperCase();
+      const ws = String(wo.status || wo.workflowStatus || '').toUpperCase();
+      return (
+        Boolean(wo.completedAt) ||
+        ['COMPLETED', 'QC_PENDING', 'QC_APPROVED', 'QC_PASSED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'CLOSED', 'FINISHED'].includes(ws) ||
+        ['QC_PENDING', 'READY_FOR_DISPATCH', 'DISPATCHED'].includes(ps)
+      );
+    };
     const activeWO = workOrdersList.filter(wo => {
-      const s = String(wo.productionStatus || wo.workflowStatus || wo.status || '').toUpperCase();
-      return s === 'IN_PRODUCTION' || s === 'IN_PROGRESS' || s === 'RUNNING' || s === 'STARTED' || s === 'PAUSED';
+      if (isWoCompleted(wo)) return false;
+      const ws = String(wo.status || wo.workflowStatus || '').toUpperCase();
+      const ps = String(wo.productionStatus || '').toUpperCase();
+      return ws === 'STARTED' || ws === 'IN_PROGRESS' || ws === 'RUNNING' || ws === 'PARTIALLY_COMPLETED' || ps === 'REWORK_IN_PROGRESS';
     }).length;
-    const completedWO = workOrdersList.filter(wo => {
-      const s = String(wo.productionStatus || wo.workflowStatus || wo.status || '').toUpperCase();
-      return s === 'COMPLETED' || s === 'QC_PASSED' || s === 'FINISHED';
-    }).length;
+    const completedWO = workOrdersList.filter(isWoCompleted).length;
 
     // Output volumes from shift reports & work orders
     const totalWeightKg = filteredDailyReports.reduce((sum, r) => sum + (Number(r.totalWeight) || 0), 0);
@@ -1294,7 +1304,11 @@ export default function ProductionReportsView() {
               ) : (
                 workOrdersList.map((wo, idx) => {
                   const target = Number(wo.targetQuantity || wo.quantity || 10);
-                  const produced = Number(wo.quantityProduced || wo.producedQty || 0);
+                  const woSt = String(wo.status || wo.workflowStatus || '').toUpperCase();
+                  const psSt = String(wo.productionStatus || '').toUpperCase();
+                  const isDone = Boolean(wo.completedAt) || ['COMPLETED', 'QC_PENDING', 'QC_APPROVED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'CLOSED'].includes(woSt) || ['QC_PENDING', 'READY_FOR_DISPATCH', 'DISPATCHED'].includes(psSt);
+                  const explicitProduced = Number(wo.quantityProduced || wo.producedQty || 0);
+                  const produced = explicitProduced > 0 ? explicitProduced : (isDone ? target : 0);
                   const pct = target > 0 ? Math.min(100, Math.round((produced / target) * 100)) : 0;
                   return (
                     <div key={idx} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -1470,7 +1484,11 @@ export default function ProductionReportsView() {
                     ) : (
                       workOrdersList.map((wo, idx) => {
                         const target = Number(wo.targetQuantity || wo.quantity || 10);
-                        const produced = Number(wo.quantityProduced || wo.producedQty || 0);
+                        const woSt = String(wo.status || wo.workflowStatus || '').toUpperCase();
+                        const psSt = String(wo.productionStatus || '').toUpperCase();
+                        const isDone = Boolean(wo.completedAt) || ['COMPLETED', 'QC_PENDING', 'QC_APPROVED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'CLOSED'].includes(woSt) || ['QC_PENDING', 'READY_FOR_DISPATCH', 'DISPATCHED'].includes(psSt);
+                        const explicitProduced = Number(wo.quantityProduced || wo.producedQty || 0);
+                        const produced = explicitProduced > 0 ? explicitProduced : (isDone ? target : 0);
                         const pct = target > 0 ? Math.min(100, Math.round((produced / target) * 100)) : 0;
 
                         return (

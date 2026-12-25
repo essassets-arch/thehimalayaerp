@@ -3751,6 +3751,11 @@ export class ProductionWorkflowService {
   }
 
   async startJob(id: string, userId: string | null) {
+    const startedState = await this.prisma.workflowState.findFirst({
+      where: { workflow: { code: 'WORK_ORDER' }, code: 'STARTED' },
+      select: { id: true },
+    });
+
     return this.transitionState(
       id,
       userId,
@@ -3770,11 +3775,17 @@ export class ProductionWorkflowService {
         startedAt: new Date(),
         startedById: userId,
         status: 'STARTED',
+        ...(startedState ? { workflowStateId: startedState.id } : {}),
       },
     );
   }
 
   async completeWork(id: string, userId: string | null) {
+    const completedState = await this.prisma.workflowState.findFirst({
+      where: { workflow: { code: 'WORK_ORDER' }, code: 'COMPLETED' },
+      select: { id: true },
+    });
+
     const result = await this.transitionState(
       id,
       userId,
@@ -3787,12 +3798,15 @@ export class ProductionWorkflowService {
         completedById: userId,
         status: 'COMPLETED',
         qcResult: null,
+        ...(completedState ? { workflowStateId: completedState.id } : {}),
       },
     );
 
+    const resolvedWorkOrderId = result?.data?.id || id;
+
     // Ensure QC Inspection is set to PENDING for re-inspection
     const existingInspection = await this.prisma.qCInspection.findFirst({
-      where: { workOrderId: id },
+      where: { workOrderId: resolvedWorkOrderId },
     });
     if (existingInspection) {
       await this.prisma.qCInspection.update({
@@ -3807,7 +3821,7 @@ export class ProductionWorkflowService {
     } else {
       await this.prisma.qCInspection.create({
         data: {
-          workOrderId: id,
+          workOrderId: resolvedWorkOrderId,
           status: 'PENDING',
         },
       });

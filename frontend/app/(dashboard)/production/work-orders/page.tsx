@@ -96,20 +96,42 @@ export default function WorkOrderListPage() {
   const { data, isLoading, refetch, isRefetching } = useQuery({
     queryKey: ['work-orders-list-v2'],
     queryFn: async () => {
-      const [woRes, soRes] = await Promise.allSettled([
-        backendFetch<WorkOrder[]>('/api/backend/production/work-orders'),
-        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=500')
+      const extractList = (res: any): WorkOrder[] => {
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.items)) return res.items;
+        if (Array.isArray(res?.data)) return res.data;
+        return [];
+      };
+
+      const [activeWoRes, completedWoRes, soRes] = await Promise.allSettled([
+        backendFetch<any>(
+          '/api/backend/production/work-orders?status=READY,STARTED,PARTIALLY_COMPLETED,REWORK_IN_PROGRESS&limit=500',
+        ),
+        backendFetch<any>(
+          '/api/backend/production/work-orders?status=COMPLETED,QC_PENDING,QC_APPROVED,READY_FOR_DISPATCH,DISPATCHED&limit=200',
+        ),
+        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=500'),
       ]);
 
-      const rawWorkOrders = woRes.status === 'fulfilled' && Array.isArray(woRes.value) ? woRes.value : [];
+      const mergedById = new Map<string, WorkOrder>();
+      for (const res of [activeWoRes, completedWoRes]) {
+        if (res.status === 'fulfilled') {
+          for (const wo of extractList(res.value)) {
+            if (wo?.id && !mergedById.has(wo.id)) {
+              mergedById.set(wo.id, wo);
+            }
+          }
+        }
+      }
+      const rawWorkOrders = Array.from(mergedById.values());
       const rawSalesOrders = soRes.status === 'fulfilled'
         ? (Array.isArray(soRes.value) ? soRes.value : (soRes.value as any)?.data || [])
         : [];
 
       return rawWorkOrders
         .filter((workOrder) => {
-          const status = String(workOrder.workflowState?.name || workOrder.status || '').toUpperCase();
-          return !['CANCELLED'].includes(status);
+          const status = String(workOrder.status || workOrder.workflowState?.code || '').toUpperCase();
+          return !['CANCELLED', 'CREATED'].includes(status);
         })
         .map((wo: any) => {
           const soNumber =
@@ -172,30 +194,31 @@ export default function WorkOrderListPage() {
     );
   };
 
-  // Normalize status helper
+  // Normalize status helper (prefer authoritative wo.status & productionStatus over potentially stale workflowState.name)
   const getNormalizedStatus = (wo: WorkOrder): 'READY' | 'IN_PROGRESS' | 'COMPLETED' => {
-    if (isReworkJob(wo) && (wo as any).productionStatus === 'REWORK_IN_PROGRESS') {
+    const prodStatus = String((wo as any).productionStatus || '').toUpperCase().trim();
+    const woStatus = String(wo.status || '').toUpperCase().trim();
+    const wfStatus = String(wo.workflowState?.code || wo.workflowState?.name || '').toUpperCase().trim();
+
+    if (isReworkJob(wo) && prodStatus === 'REWORK_IN_PROGRESS') {
       return 'IN_PROGRESS';
     }
-    const s = String(wo.workflowState?.name || wo.workflowState?.code || wo.status || '').toUpperCase().trim();
     if (
-      s === 'COMPLETED' || 
-      s === 'DONE' || 
-      s === 'PRODUCTION_COMPLETED' || 
-      s.includes('QC') || 
-      s.includes('COMPLETE')
+      Boolean((wo as any).completedAt) ||
+      ['COMPLETED', 'QC_PENDING', 'QC_APPROVED', 'QC_PASSED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'CLOSED', 'DONE', 'PRODUCTION_COMPLETED'].includes(woStatus) ||
+      ['QC_PENDING', 'QC_FAILED', 'READY_FOR_DISPATCH', 'DISPATCHED'].includes(prodStatus) ||
+      wfStatus.includes('COMPLETE') ||
+      wfStatus.includes('QC') ||
+      wfStatus === 'DISPATCHED'
     ) {
       return 'COMPLETED';
     }
     if (
-      s === 'IN_PROGRESS' || 
-      s === 'IN PRODUCTION' || 
-      s === 'RUNNING' || 
-      s === 'PRODUCTION_STARTED' || 
-      s === 'STARTED' || 
-      s.includes('START') || 
-      s.includes('PROGRESS') ||
-      s.includes('REWORK')
+      ['STARTED', 'IN_PROGRESS', 'IN PRODUCTION', 'RUNNING', 'PRODUCTION_STARTED', 'PARTIALLY_COMPLETED', 'REWORK_IN_PROGRESS'].includes(woStatus) ||
+      Boolean((wo as any).startedAt) ||
+      wfStatus.includes('START') ||
+      wfStatus.includes('PROGRESS') ||
+      wfStatus.includes('REWORK')
     ) {
       return 'IN_PROGRESS';
     }
@@ -455,10 +478,17 @@ export default function WorkOrderListPage() {
 
     setStartingId(workOrder.id);
     try {
-      await backendFetch(`/api/backend/production/work-orders/${workOrder.id}/start`, {
-        method: 'POST',
-        body: { remarks: 'Production work started' },
-      });
+      try {
+        await backendFetch(`/api/backend/production/work-orders/${workOrder.id}/start`, {
+          method: 'POST',
+          body: { remarks: 'Production work started' },
+        });
+      } catch {
+        await backendFetch(`/api/backend/production/${workOrder.id}/start`, {
+          method: 'POST',
+          body: { remarks: 'Production work started' },
+        });
+      }
       await refetch();
       await Swal.fire({
         icon: 'success',

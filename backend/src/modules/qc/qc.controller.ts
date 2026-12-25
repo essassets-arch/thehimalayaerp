@@ -25,6 +25,11 @@ export class QcController {
     'QC_MANAGER',
     'QC_INSPECTOR',
     'QC_ENGINEER',
+    'PRODUCTION',
+    'PRODUCTION_MANAGER',
+    'PRODUCTION_PLANNER',
+    'PRODUCTION_SUPERVISOR',
+    'PRODUCTION_OPERATOR',
     'STORE_MANAGER',
     'STORE_EXECUTIVE',
     'STORE_KEEPER',
@@ -33,7 +38,11 @@ export class QcController {
     'SUPERADMIN',
     'ADMIN',
   )
-  @RequirePermissions('qc.inspection.read')
+  @RequirePermissions(
+    'qc.inspection.read',
+    'qc.inspections.read',
+    'production.qc.read',
+  )
   async listInspections(@Req() req: any) {
     const companyId = resolveTenantId(req);
     const items = await this.qcService.listInspections(companyId);
@@ -47,6 +56,11 @@ export class QcController {
     'QC_MANAGER',
     'QC_INSPECTOR',
     'QC_ENGINEER',
+    'PRODUCTION',
+    'PRODUCTION_MANAGER',
+    'PRODUCTION_PLANNER',
+    'PRODUCTION_SUPERVISOR',
+    'PRODUCTION_OPERATOR',
     'STORE_MANAGER',
     'STORE_EXECUTIVE',
     'STORE_KEEPER',
@@ -55,7 +69,11 @@ export class QcController {
     'SUPERADMIN',
     'ADMIN',
   )
-  @RequirePermissions('qc.inspection.read')
+  @RequirePermissions(
+    'qc.inspection.read',
+    'qc.inspections.read',
+    'production.qc.read',
+  )
   async getInspection(@Param('id') id: string) {
     return this.qcService.getInspection(id);
   }

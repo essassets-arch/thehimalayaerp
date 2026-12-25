@@ -170,14 +170,35 @@ export default function ProductionFloorPage() {
       if (!silent) setLoading(true);
       else setIsRefetching(true);
 
-      const [woData, soData] = await Promise.allSettled([
-        backendFetch<FloorWorkOrder[]>('/api/backend/production/work-orders'),
-        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=200')
+      const extractList = (res: any): FloorWorkOrder[] => {
+        if (Array.isArray(res)) return res;
+        if (Array.isArray(res?.items)) return res.items;
+        if (Array.isArray(res?.data)) return res.data;
+        return [];
+      };
+
+      const [activeWoData, completedWoData, soData] = await Promise.allSettled([
+        backendFetch<any>(
+          '/api/backend/production/work-orders?status=STARTED,PARTIALLY_COMPLETED,REWORK_IN_PROGRESS&limit=500',
+        ),
+        backendFetch<any>(
+          '/api/backend/production/work-orders?status=COMPLETED,QC_PENDING,QC_APPROVED,READY_FOR_DISPATCH,DISPATCHED&limit=200',
+        ),
+        backendFetch<any[]>('/api/backend/sales/orders?page=1&pageSize=200'),
       ]);
 
-      if (woData.status === 'fulfilled' && Array.isArray(woData.value)) {
-        setAllJobs(woData.value);
+      const mergedById = new Map<string, FloorWorkOrder>();
+      for (const res of [activeWoData, completedWoData]) {
+        if (res.status === 'fulfilled') {
+          for (const wo of extractList(res.value)) {
+            if (wo?.id && !mergedById.has(wo.id)) {
+              mergedById.set(wo.id, wo);
+            }
+          }
+        }
       }
+      setAllJobs(Array.from(mergedById.values()));
+
       if (soData.status === 'fulfilled') {
         const rawSo = soData.value;
         setSalesOrders(Array.isArray(rawSo) ? rawSo : (rawSo as any)?.data || []);
@@ -208,37 +229,47 @@ export default function ProductionFloorPage() {
     );
   };
 
-  // Classify active vs completed/history jobs
+  // Classify active vs completed/history jobs (prefer authoritative wo.status & productionStatus)
   const isJobActive = (wo: FloorWorkOrder) => {
-    if (isReworkJob(wo) && (wo as any).productionStatus === 'REWORK_IN_PROGRESS') {
+    const prodStatus = String((wo as any).productionStatus || '').toUpperCase().trim();
+    const woStatus = String(wo.status || '').toUpperCase().trim();
+    const wfStatus = String(wo.workflowState?.code || wo.workflowState?.name || '').toUpperCase().trim();
+
+    if (isReworkJob(wo) && prodStatus === 'REWORK_IN_PROGRESS') {
       return true;
     }
-    const status = String(wo.workflowState?.name || wo.workflowState?.code || wo.status || '').toUpperCase();
-    return [
-      'IN_PROGRESS', 
-      'IN PRODUCTION', 
-      'STARTED', 
-      'PRODUCTION_STARTED', 
-      'RUNNING', 
-      'REWORK_IN_PROGRESS', 
-      'REWORK'
-    ].includes(status);
+    if (
+      Boolean(wo.completedAt) ||
+      ['COMPLETED', 'QC_PENDING', 'QC_APPROVED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'CLOSED', 'CANCELLED'].includes(woStatus) ||
+      ['QC_PENDING', 'QC_FAILED', 'READY_FOR_DISPATCH', 'DISPATCHED'].includes(prodStatus)
+    ) {
+      return false;
+    }
+    const activeStatuses = [
+      'IN_PROGRESS',
+      'IN PRODUCTION',
+      'STARTED',
+      'PARTIALLY_COMPLETED',
+      'PRODUCTION_STARTED',
+      'RUNNING',
+      'REWORK_IN_PROGRESS',
+      'REWORK',
+    ];
+    return activeStatuses.includes(woStatus) || activeStatuses.includes(wfStatus);
   };
 
   const isJobCompleted = (wo: FloorWorkOrder) => {
-    const status = String(wo.workflowState?.name || wo.workflowState?.code || wo.status || '').toUpperCase();
+    const prodStatus = String((wo as any).productionStatus || '').toUpperCase().trim();
+    const woStatus = String(wo.status || '').toUpperCase().trim();
+    const wfStatus = String(wo.workflowState?.code || wo.workflowState?.name || '').toUpperCase().trim();
+
+    if (prodStatus === 'REWORK_IN_PROGRESS') return false;
     return (
-      [
-        'COMPLETED', 
-        'DONE', 
-        'PRODUCTION_COMPLETED', 
-        'QC_PENDING', 
-        'QC_PASSED', 
-        'QC_FAILED', 
-        'CLOSED'
-      ].includes(status) || 
-      status.includes('COMPLETE') || 
-      status.includes('QC')
+      Boolean(wo.completedAt) ||
+      ['COMPLETED', 'DONE', 'PRODUCTION_COMPLETED', 'QC_PENDING', 'QC_PASSED', 'QC_APPROVED', 'QC_FAILED', 'READY_FOR_DISPATCH', 'DISPATCHED', 'CLOSED'].includes(woStatus) ||
+      ['QC_PENDING', 'QC_FAILED', 'READY_FOR_DISPATCH', 'DISPATCHED'].includes(prodStatus) ||
+      wfStatus.includes('COMPLETE') ||
+      wfStatus.includes('QC')
     );
   };
 
@@ -560,20 +591,17 @@ export default function ProductionFloorPage() {
 
     setCompletingId(jobId);
     try {
-      await Promise.allSettled([
-        backendFetch(`/api/backend/production/${jobId}/complete`, { 
-          method: 'POST', 
-          body: { remarks: formValues.remarks, quantityProduced: formValues.producedQty } 
-        }),
-        backendFetch(`/api/backend/production/work-orders/${jobId}/complete`, { 
-          method: 'POST', 
-          body: { remarks: formValues.remarks, quantityProduced: formValues.producedQty } 
-        }),
-        backendFetch(`/api/backend/production/work-orders/${jobId}/action`, { 
-          method: 'POST', 
-          body: { action: 'COMPLETE', remarks: formValues.remarks, quantityProduced: formValues.producedQty } 
-        })
-      ]);
+      try {
+        await backendFetch(`/api/backend/production/${jobId}/complete`, {
+          method: 'POST',
+          body: { remarks: formValues.remarks, quantityProduced: formValues.producedQty },
+        });
+      } catch {
+        await backendFetch(`/api/backend/production/work-orders/${jobId}/complete`, {
+          method: 'POST',
+          body: { remarks: formValues.remarks, quantityProduced: formValues.producedQty },
+        });
+      }
 
       // Add to persistent completed history
       addJobToCompletedHistory(job, formValues.producedQty, formValues.remarks);
@@ -602,8 +630,7 @@ export default function ProductionFloorPage() {
 
       await fetchJobs(true);
     } catch (err: any) {
-      addJobToCompletedHistory(job, formValues.producedQty, formValues.remarks);
-      toast.success(`Work order #${woNumber} saved in Completed History!`);
+      toast.error(err?.message || `Failed to complete work order #${woNumber}. Please try again.`);
     } finally {
       setCompletingId(null);
     }
@@ -635,16 +662,28 @@ export default function ProductionFloorPage() {
     if (!confirmation.isConfirmed) return;
 
     try {
+      let succeededCount = 0;
       for (const item of activeItems) {
-        await Promise.allSettled([
-          backendFetch(`/api/backend/production/${item.id}/complete`, { method: 'POST', body: { remarks: 'Batch complete by order' } }),
-          backendFetch(`/api/backend/production/work-orders/${item.id}/complete`, { method: 'POST', body: { remarks: 'Batch complete by order' } }),
-          backendFetch(`/api/backend/production/work-orders/${item.id}/action`, { method: 'POST', body: { action: 'COMPLETE', remarks: 'Batch complete by order' } })
-        ]);
+        try {
+          await backendFetch(`/api/backend/production/${item.id}/complete`, {
+            method: 'POST',
+            body: { remarks: 'Batch complete by order' },
+          });
+        } catch {
+          await backendFetch(`/api/backend/production/work-orders/${item.id}/complete`, {
+            method: 'POST',
+            body: { remarks: 'Batch complete by order' },
+          });
+        }
         addJobToCompletedHistory(item, item.quantity, 'Batch completed by order');
+        succeededCount += 1;
       }
 
-      toast.success(`All ${activeItems.length} items for Order #${group.salesOrderNumber} completed and stored in History!`);
+      if (succeededCount === 0) {
+        throw new Error('No work orders could be completed on the server.');
+      }
+
+      toast.success(`All ${succeededCount} items for Order #${group.salesOrderNumber} completed and stored in History!`);
 
       const nextAction = await Swal.fire({
         icon: 'success',

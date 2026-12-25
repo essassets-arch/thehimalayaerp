@@ -36,7 +36,7 @@ export class WorkOrdersService {
     },
   ) {
     const scope = getSalesScope(userId, role, 'WorkOrder');
-    const pagination = parsePaginationParams(paginationQuery, 50, 100);
+    const pagination = parsePaginationParams(paginationQuery, 50, 500);
     const where: any = { ...scope };
     if (paginationQuery?.salesOrderId) {
       where.productionPlan = { salesOrderId: paginationQuery.salesOrderId };
@@ -263,7 +263,9 @@ export class WorkOrdersService {
           },
           workflowState: { select: { id: true, code: true, name: true } },
         },
-        orderBy: { createdAt: 'desc' },
+        orderBy: statuses && statuses.length > 0
+          ? [{ updatedAt: 'desc' }, { createdAt: 'desc' }]
+          : { createdAt: 'desc' },
       }),
       pagination.hasExplicitPagination
         ? this.prisma.workOrder.count({ where })
