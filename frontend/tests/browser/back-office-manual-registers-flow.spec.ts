@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { PrismaClient } from '@prisma/client';
+import { PrismaClient } from './helpers/prisma';
 import { randomUUID } from 'node:crypto';
 
 const runId = randomUUID();

@@ -1,8 +1,8 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 
-async function setupNotificationMocks(page: any) {
+async function setupNotificationMocks(page: Page) {
   // Mock Google FCM registrations to return a mock token
-  await page.route('https://fcmregistrations.googleapis.com/v1/projects/**', async (route: any) => {
+  await page.route('https://fcmregistrations.googleapis.com/v1/projects/**', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -42,7 +42,7 @@ async function setupNotificationMocks(page: any) {
             subscribe: async () => {
               const sub = {
                 endpoint: 'https://fcm.googleapis.com/fcm/send/mock-endpoint',
-                getKey: (name) => new Uint8Array([1, 2, 3]).buffer,
+                getKey: (_name: PushEncryptionKeyName) => new Uint8Array([1, 2, 3]).buffer,
                 toJSON: () => ({
                   endpoint: 'https://fcm.googleapis.com/fcm/send/mock-endpoint',
                   keys: {

@@ -36,6 +36,26 @@ interface MandatoryPermissionsModalProps {
   onAllGranted?: () => void;
 }
 
+type LocationFix =
+  | {
+      latitude: number;
+      longitude: number;
+      accuracy?: number;
+      altitude?: number;
+      speed?: number;
+      heading?: number;
+      isFallback: false;
+    }
+  | {
+      latitude: null;
+      longitude: null;
+      accuracy: null;
+      altitude?: never;
+      speed?: never;
+      heading?: never;
+      isFallback: true;
+    };
+
 // Comprehensive check for Flutter APK, Android WebView, or hybrid container
 const checkIsFlutterApk = (): boolean => {
   if (typeof window === 'undefined') return false;
@@ -205,14 +225,7 @@ export default function MandatoryPermissionsModal({ onAllGranted }: MandatoryPer
   /**
    * Resilient Location Acquisition (Flutter Native Bridge + Fast Geolocation + Fallback Session)
    */
-  const acquireLocationWithFallback = async (): Promise<{
-    latitude: number;
-    longitude: number;
-    accuracy?: number;
-    altitude?: number;
-    speed?: number;
-    heading?: number;
-  }> => {
+  const acquireLocationWithFallback = async (): Promise<LocationFix> => {
     const w = window as any;
 
     // 1. Try Flutter InAppWebView Native Handlers
@@ -228,6 +241,7 @@ export default function MandatoryPermissionsModal({ onAllGranted }: MandatoryPer
             altitude: nativeRes.altitude || 0,
             speed: nativeRes.speed || 0,
             heading: nativeRes.heading || 0,
+            isFallback: false,
           };
         } else if (nativeRes?.status === 'denied') {
           throw { code: 1, message: 'Location permission denied by Android' };
@@ -248,7 +262,7 @@ export default function MandatoryPermissionsModal({ onAllGranted }: MandatoryPer
     }
 
     // 3. Web Geolocation with fast timeout (NEVER fabricate fake coordinates)
-    return new Promise((resolve, reject) => {
+    return new Promise<LocationFix>((resolve, reject) => {
       if (typeof window === 'undefined' || !('geolocation' in navigator)) {
         resolve({ latitude: null, longitude: null, accuracy: null, isFallback: true });
         return;

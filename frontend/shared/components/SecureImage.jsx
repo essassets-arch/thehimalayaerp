@@ -4,6 +4,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { getBackendAssetUrl } from '@/lib/assetUrl';
 import { Image as ImageIcon, AlertCircle, Eye, Download, X, Camera } from 'lucide-react';
 
+/**
+ * @param {Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src' | 'onClick'> & {
+ *   src?: string | null,
+ *   allowZoom?: boolean,
+ *   fallbackText?: string,
+ *   onClick?: React.MouseEventHandler<HTMLDivElement>,
+ * }} props
+ */
 export default function SecureImage({
   src,
   alt = 'Image attachment',

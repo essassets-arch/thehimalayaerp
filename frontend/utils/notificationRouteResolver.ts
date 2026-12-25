@@ -25,7 +25,8 @@ export interface NotificationLike {
 
 export interface UserLike {
   id?: string;
-  role?: string | null;
+  role?: string | { code?: string | null } | null;
+  roleName?: string | null;
   [key: string]: any;
 }
 
@@ -144,9 +145,8 @@ export function resolveNotificationRoute(
 ): string {
   if (!notification) return '/dashboard';
 
-  const userRole = String(
-    user?.role?.code || user?.role || user?.roleName || ''
-  ).toUpperCase();
+  const roleCode = typeof user?.role === 'string' ? user.role : user?.role?.code;
+  const userRole = String(roleCode || user?.roleName || '').toUpperCase();
   const userEmail = String(user?.email || '').toLowerCase();
   const isSuperSales =
     userRole === 'SUPER_SALES' || userRole.includes('SUPER_SALES');

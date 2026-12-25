@@ -202,7 +202,8 @@ function EditLeadContainer({
   );
 }
 
-export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
+/** @param {{ overrideView?: string, overrideBasePath?: string, mode?: 'STANDARD_SALES' | 'SUPER_SALES' }} [props] */
+export default function SalesPortal({ overrideView, overrideBasePath, mode } = {}) {
   const pathname = usePathname();
   const params = useParams();
   const searchParams = useSearchParams();
@@ -280,6 +281,40 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
     deleteLead,
   } = useLeads(showToast);
 
+  const quotationLeadId = currentView === 'create-quotation' ? searchParams?.get('leadId') : null;
+  const listedQuotationLead = quotationLeadId
+    ? leads.find((lead) => [lead.id, lead.leadId, lead.leadNumber].some((id) => id != null && String(id) === quotationLeadId))
+    : null;
+  const [quotationLeadLookup, setQuotationLeadLookup] = useState(null);
+
+  useEffect(() => {
+    if (!quotationLeadId || listedQuotationLead) return;
+    let cancelled = false;
+
+    async function resolveQuotationLead() {
+      try {
+        const { leadsReadRepository } = await import('../../../services/leads/leadsReadRepository');
+        const { data } = await leadsReadRepository.getById(encodeURIComponent(quotationLeadId));
+        if (!data?.id) throw new Error('Lead not found');
+        if (!cancelled) setQuotationLeadLookup({ requestedId: quotationLeadId, lead: data });
+      } catch {
+        if (!cancelled) setQuotationLeadLookup({ requestedId: quotationLeadId, error: true });
+      }
+    }
+
+    void resolveQuotationLead();
+    return () => { cancelled = true; };
+  }, [quotationLeadId, listedQuotationLead]);
+
+  const currentLeadLookup = quotationLeadLookup?.requestedId === quotationLeadId ? quotationLeadLookup : null;
+  const linkedQuotationLead = listedQuotationLead || currentLeadLookup?.lead;
+  const quotationPrefill = linkedQuotationLead ? {
+    id: linkedQuotationLead.id,
+    leadName: linkedQuotationLead.companyName || linkedQuotationLead.customerName || linkedQuotationLead.projectName,
+    product: linkedQuotationLead.productInterest,
+    quantity: Number(linkedQuotationLead.estimatedQuantity) || 1,
+  } : prefillQuotationData;
+
   const { samples, updateSampleStatus, updateSample, createReplacementSample } = useSamples(showToast);
 
   const { quotations, createQuotation, updateQuotation, confirmOrder, loadQuotations, deleteQuotation, restoreQuotation } = useQuotations(
@@ -310,10 +345,10 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
     if (currentView === 'samples' && refreshSamples) {
       void refreshSamples();
     }
-    if (currentView === 'leads' && loadLeads) {
+    if ((currentView === 'leads' || currentView === 'create-quotation') && loadLeads) {
       void loadLeads();
     }
-    if (currentView === 'customers' && loadCustomers) {
+    if ((currentView === 'customers' || currentView === 'create-quotation') && loadCustomers) {
       void loadCustomers();
     }
     if ((currentView === 'quotations' || currentView === 'dashboard') && loadQuotations) {
@@ -358,7 +393,7 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
   };
 
   const handleAddQuotation = async (data) => {
-    const result = await createQuotation(data);
+    const result = await createQuotation(linkedQuotationLead ? { ...data, leadId: linkedQuotationLead.id } : data);
     if (result?.success) {
       if (result?.id || result?.data?.id) {
         o2p?.advanceLead?.({ orderId: String(result.id || result.data.id), actor: user?.name || 'Sales' });
@@ -1255,15 +1290,20 @@ export default function SalesPortal({ overrideView, overrideBasePath, mode }) {
       );
 
     case 'create-quotation':
+      if (quotationLeadId && !linkedQuotationLead) {
+        return currentLeadLookup?.error
+          ? <p className="sales-portal-view" role="alert">Unable to load the linked lead.</p>
+          : <p className="sales-portal-view" role="status">Loading lead details…</p>;
+      }
       return (
         <div data-testid="sales-create-quotation-page" className="sales-portal-view">
           <CreateQuotation
-            key={prefillQuotationData?.id || 'new'}
-            leads={leads}
+            key={quotationPrefill?.id || 'new'}
+            leads={linkedQuotationLead && !listedQuotationLead ? [linkedQuotationLead, ...leads] : leads}
             customers={customers}
-            prefilledCustomer={prefillQuotationData?.leadName || ''}
-            prefilledProduct={prefillQuotationData?.product || prefillQuotationData?.productName || ''}
-            prefilledQuantity={prefillQuotationData?.quantity || 1}
+            prefilledCustomer={quotationPrefill?.leadName || ''}
+            prefilledProduct={quotationPrefill?.product || quotationPrefill?.productName || ''}
+            prefilledQuantity={quotationPrefill?.quantity || 1}
             isSuperSales={isSuperSalesPortal}
             basePath={basePath}
             mode={isSuperSalesPortal ? 'SUPER_SALES' : mode}

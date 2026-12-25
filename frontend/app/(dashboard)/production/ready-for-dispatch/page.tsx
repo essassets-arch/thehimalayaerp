@@ -24,11 +24,39 @@ import styles from './ready-for-dispatch.module.css';
 import { backendFetch } from '@/lib/backendFetch';
 import { matchesSmartSearch } from '@/shared/utils/smartSearch';
 import OrderDetailsModal from '@/shared/components/OrderDetailsModal';
+import type { OrderQuotationContact } from '@/types/order-contact';
+
+type ReadyOrderAddress = string | Partial<Record<
+  'line1' | 'addressLine1' | 'street' | 'line2' | 'addressLine2' | 'city' | 'state' | 'country' | 'pincode',
+  string | number | null
+>> | null;
+
+interface ReadyOrderCustomer {
+  companyName?: string | null;
+  name?: string | null;
+  address?: ReadyOrderAddress;
+  billingAddress?: ReadyOrderAddress;
+  shippingAddress?: ReadyOrderAddress;
+  gstin?: string | null;
+  gst?: string | null;
+}
+
+interface ReadySalesOrder {
+  orderNumber?: string;
+  createdAt?: string;
+  customer?: ReadyOrderCustomer | null;
+  customerName?: string | null;
+  customerGstin?: string | null;
+  billingAddress?: ReadyOrderAddress;
+  shippingAddress?: ReadyOrderAddress;
+  quotation?: OrderQuotationContact | null;
+  sourceQuotation?: OrderQuotationContact | null;
+}
 
 interface ReadyJob {
   id: string;
   workOrderNumber?: string;
-  quantity?: number;
+  quantity?: number | string;
   productName?: string;
   product?: string;
   productCode?: string;
@@ -42,24 +70,11 @@ interface ReadyJob {
   productionStatus?: string;
   status?: string;
   productionPlan?: {
-    salesOrderId?: string;
-    salesOrder?: {
-      id?: string;
-      orderNumber?: string;
-      createdAt?: string;
-      customer?: {
-        id?: string;
-        companyName?: string;
-        name?: string;
-        address?: string;
-        city?: string;
-        gstin?: string;
-        gst?: string;
-      };
-      items?: any[];
-    };
-  };
-  salesOrder?: any;
+    salesOrder?: ReadySalesOrder | null;
+  } | null;
+  salesOrder?: ReadySalesOrder | null;
+  quotation?: OrderQuotationContact | null;
+  sourceQuotation?: OrderQuotationContact | null;
   salesOrderItem?: {
     productNameSnapshot?: string;
     productCodeSnapshot?: string;
@@ -69,8 +84,10 @@ interface ReadyJob {
       code?: string;
     };
   };
+  customer?: ReadyOrderCustomer | null;
   customerName?: string;
-  customerAddress?: string;
+  companyName?: string;
+  customerAddress?: ReadyOrderAddress;
   customerGst?: string;
 }
 
@@ -84,7 +101,15 @@ interface GroupedReadyOrder {
   items: ReadyJob[];
   totalQty: number;
   hasRework: boolean;
-  rawSalesOrder?: any;
+  rawSalesOrder?: ReadySalesOrder | null;
+}
+
+type ReadyJobsResponse = ReadyJob[] | { data?: ReadyJob[]; items?: ReadyJob[] };
+
+function readReadyJobs(response: ReadyJobsResponse): ReadyJob[] {
+  if (Array.isArray(response)) return response;
+  if (Array.isArray(response?.data)) return response.data;
+  return Array.isArray(response?.items) ? response.items : [];
 }
 
 export default function ReadyForDispatchPage() {
@@ -108,38 +133,16 @@ export default function ReadyForDispatchPage() {
     try {
       setLoading(true);
       const [readyRes, historyRes] = await Promise.allSettled([
-        backendFetch('/api/backend/production/ready-for-dispatch'),
-        backendFetch('/api/backend/production/ready-for-dispatch-history'),
+        backendFetch<ReadyJobsResponse>('/api/backend/production/ready-for-dispatch'),
+        backendFetch<ReadyJobsResponse>('/api/backend/production/ready-for-dispatch-history'),
       ]);
 
-      let readyList: ReadyJob[] = [];
-      if (readyRes.status === 'fulfilled') {
-        const res: any = readyRes.value;
-        readyList = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.data)
-          ? res.data
-          : Array.isArray(res?.items)
-          ? res.items
-          : [];
-      } else {
+      if (readyRes.status === 'rejected') {
         throw readyRes.reason || new Error('You are not authorized to view this tenant’s dispatch queue.');
       }
 
-      let histList: ReadyJob[] = [];
-      if (historyRes.status === 'fulfilled') {
-        const res: any = historyRes.value;
-        histList = Array.isArray(res)
-          ? res
-          : Array.isArray(res?.data)
-          ? res.data
-          : Array.isArray(res?.items)
-          ? res.items
-          : [];
-      }
-
-      setReadyJobs(readyList);
-      setHistoryJobs(histList);
+      setReadyJobs(readReadyJobs(readyRes.value));
+      setHistoryJobs(historyRes.status === 'fulfilled' ? readReadyJobs(historyRes.value) : []);
     } catch (err: any) {
       toast.error(err.message || 'Failed to load Ready for Dispatch jobs');
       setReadyJobs([]);
@@ -254,7 +257,7 @@ export default function ReadyForDispatchPage() {
         job.customerName ||
         job.companyName ||
         'Consignee Client';
-      const formatAddr = (addr: any) => {
+      const formatAddr = (addr?: ReadyOrderAddress) => {
         if (!addr) return '';
         if (typeof addr === 'string') {
           const trimmed = addr.trim();
@@ -282,7 +285,7 @@ export default function ReadyForDispatchPage() {
 
       const rawDate =
         job.createdAt ||
-        (job.productionPlan?.salesOrder as any)?.createdAt;
+        job.productionPlan?.salesOrder?.createdAt;
       const orderDate = rawDate
         ? new Date(rawDate).toLocaleDateString('en-IN', {
             day: '2-digit',

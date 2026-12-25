@@ -74,5 +74,3 @@ declare module '@/components/shared/FinishedGoodsTable' {
   export default FinishedGoodsTable;
 }
 
-declare module 'lucide-react';
-

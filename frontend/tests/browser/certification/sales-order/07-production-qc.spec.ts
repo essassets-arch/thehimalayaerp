@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { getPrismaClient, generateTestSuffix, performRobustLogin } from './helpers/test-setup';
 import * as SalesFixtureFactory from '../helpers/sales-fixture-factory';
-import { WorkOrderStatus, ProductionStatus } from '@prisma/client';
+import { WorkOrderStatus, ProductionStatus } from '../../helpers/prisma';
 
 const prisma = getPrismaClient();
 
