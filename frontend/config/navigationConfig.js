@@ -276,6 +276,7 @@ export const navigationConfig = {
       ],
     },
     { id: 'ready-for-dispatch', label: 'Ready for Dispatch', icon: Truck, path: '/finance/ready-for-dispatch' },
+    { id: 'invoices', label: 'Invoice Queue', icon: Receipt, path: '/finance/invoices' },
     { id: 'reports', label: 'Reports', icon: BarChart3, path: '/finance-executive/reports' },
     { id: 'profile', label: 'My Profile', icon: UserCircle, path: '/finance-executive/profile' }
   ],
@@ -284,6 +285,7 @@ export const navigationConfig = {
     { id: 'dashboard', label: 'Dashboard', icon: LayoutGrid, path: '/finance/dashboard' },
     { id: 'monthly-sales-collection', label: 'Monthly Sales & Collection', icon: TrendingUp, path: '/finance/monthly-sales-collection' },
     { id: 'ready-for-dispatch', label: 'Ready for Dispatch', icon: Truck, path: '/finance/ready-for-dispatch' },
+    { id: 'invoices', label: 'Invoice Queue', icon: Receipt, path: '/finance/invoices' },
     { id: 'daily-tasks', label: 'Daily Tasks', icon: ClipboardList, path: '/finance/daily-tasks' },
     {
       id: 'payment-verification',

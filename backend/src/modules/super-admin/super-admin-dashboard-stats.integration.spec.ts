@@ -253,24 +253,25 @@ describeWithDatabase('Super Admin dashboard on PostgreSQL', () => {
             },
           });
 
-          const dashboard = await computeSuperAdminDashboardStats(
-            tx as unknown as PrismaService,
-            async (tasks) => {
-              const rows = [];
-              for (const task of tasks) rows.push(await task());
-              return rows;
-            },
-            {
-              startDate: '2026-06-01',
-              endDate: '2026-06-30',
-              branchId: branch.id,
-            },
-          );
+          const readDashboard = (startDate: string, endDate: string) =>
+            computeSuperAdminDashboardStats(
+              tx as unknown as PrismaService,
+              async (tasks) => {
+                const rows = [];
+                for (const task of tasks) rows.push(await task());
+                return rows;
+              },
+              { startDate, endDate, branchId: branch.id },
+            );
+          const dashboard = await readDashboard('2026-06-01', '2026-06-30');
 
           expect(dashboard.period.startDate).toBe('2026-06-01');
           expect(dashboard.financial).toMatchObject({
             totalSales: 1117,
             confirmedOrders: 1,
+            bookedOrderCount: 26,
+            bookedOrderValue: 26000,
+            hasPostedInvoiceHistory: true,
             paymentReceived: 450,
             outstanding: 1267,
             overdue: 500,
@@ -292,6 +293,50 @@ describeWithDatabase('Super Admin dashboard on PostgreSQL', () => {
           );
           expect(dashboard.recentOrders.length).toBe(15);
           expect(dashboard.orderProfitability.length).toBeLessThanOrEqual(15);
+
+          const marchDate = new Date('2026-03-15T06:00:00Z');
+          const draftOnlyOrder = await tx.salesOrder.create({
+            data: {
+              ...orderData,
+              orderNumber: 'DASH-TEST-DRAFT-INVOICE-ORDER',
+              status: 'CONFIRMED',
+              orderDate: marchDate,
+              createdAt: marchDate,
+            },
+          });
+          await tx.salesInvoice.create({
+            data: {
+              salesOrderId: draftOnlyOrder.id,
+              invoiceNumber: 'DASH-INV-DRAFT-ONLY',
+              status: 'DRAFT',
+              totalAmount: 1000,
+              createdAt: marchDate,
+            },
+          });
+          await tx.customerPayment.create({
+            data: {
+              customerId: customer.id,
+              paymentNo: 'DASH-PAY-PRIOR-TO-POSTING',
+              amount: 35,
+              status: 'VERIFIED',
+              receivedAt: marchDate,
+              verifiedAt: marchDate,
+            },
+          });
+
+          const draftOnlyDashboard = await readDashboard(
+            '2026-03-01',
+            '2026-03-31',
+          );
+          expect(draftOnlyDashboard.financial).toMatchObject({
+            bookedOrderCount: 1,
+            bookedOrderValue: 1000,
+            totalSales: 0,
+            confirmedOrders: 0,
+            hasPostedInvoiceHistory: false,
+            paymentReceived: 35,
+            outstanding: 0,
+          });
           throw rollback;
         },
         { timeout: 15000 },

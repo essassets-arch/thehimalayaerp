@@ -156,6 +156,73 @@ describe('DispatchService queue tenant isolation', () => {
     expect(result.pagination).toEqual({ page: 2, limit: 25, total: 451, totalPages: 19 });
   });
 
+  it('hydrates only order IDs from the requested SQL page and keeps its totals', async () => {
+    const orderId = 'late-order';
+    const queryRaw = jest.fn().mockResolvedValue([{
+      orderIds: [orderId],
+      total: 50001,
+      pending: 50001,
+      remaining: 12,
+      remainingQuantity: 450000,
+    }]);
+    const allocationFindMany = jest.fn().mockResolvedValue([]);
+    const workOrderFindMany = jest.fn().mockResolvedValue([]);
+    const finishedGoodsFindMany = jest.fn().mockResolvedValue([]);
+    const salesOrderFindMany = jest.fn().mockResolvedValue([{
+      id: orderId,
+      orderNumber: 'SO/00001',
+      status: 'READY_FOR_DISPATCH',
+      items: [{
+        id: 'late-order-item',
+        productId: 'p1',
+        orderedQuantity: 2,
+        product: { id: 'p1', name: 'FRP Rail', dispatchCategory: 'D1' },
+      }],
+    }]);
+    const groupBy = jest.fn().mockResolvedValue([]);
+    const service = new DispatchService({
+      $queryRaw: queryRaw,
+      salesOrderAllocation: { findMany: allocationFindMany },
+      workOrder: { findMany: workOrderFindMany },
+      finishedGoods: { findMany: finishedGoodsFindMany },
+      salesOrder: { findMany: salesOrderFindMany },
+      dispatchItem: { groupBy },
+    } as any, {} as any, {} as any, {} as any);
+
+    const result = await service.getDispatchQueue('u-d1', 'DISPATCH_1', 'tenant-a', undefined, {
+      view: 'pending',
+      limit: 1000,
+      page: 501,
+      search: "FRP O'Brien",
+    });
+
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    const [query] = queryRaw.mock.calls[0];
+    expect(query.text).toContain('ORDER BY');
+    expect(query.text).toContain('OFFSET');
+    expect(query.text).toContain('LIMIT');
+    expect(query.text).not.toContain("O'Brien");
+    expect(query.values).toEqual(expect.arrayContaining([501, 100, "o'brien", 'tenant-a']));
+    expect(allocationFindMany.mock.calls[0][0].where.salesOrder.id).toEqual({ in: [orderId] });
+    expect(workOrderFindMany.mock.calls[0][0].where.AND).toContainEqual({
+      productionPlan: { salesOrderId: { in: [orderId] } },
+    });
+    expect(finishedGoodsFindMany.mock.calls[0][0].where.workOrder).toEqual({
+      productionPlan: { salesOrderId: { in: [orderId] } },
+    });
+    expect(salesOrderFindMany.mock.calls[0][0].where).toMatchObject({
+      id: { in: [orderId] },
+      customer: { companyId: 'tenant-a' },
+    });
+    expect(groupBy.mock.calls[0][0].where.salesOrderItemId).toEqual({ in: ['late-order-item'] });
+    expect(result).toMatchObject({
+      data: [{ salesOrderId: orderId, items: [{ salesOrderItemId: 'late-order-item' }] }],
+      pagination: { page: 501, limit: 100, total: 50001, totalPages: 501 },
+      summary: { totalPendingOrders: 50001, totalPartialOrders: 12 },
+    });
+    expect(result).not.toHaveProperty('items');
+  });
+
   it('returns trading products sales orders in Dispatch 2 queue for confirmed or active orders', async () => {
     const tradingSalesOrder = {
       id: 'so-trading-1',

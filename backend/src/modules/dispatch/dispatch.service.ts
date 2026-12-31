@@ -7,7 +7,13 @@ import { PrismaService } from '../../database/prisma.service';
 import { WorkflowService } from '../workflow/workflow.service';
 import { CreditService } from '../finance/credit.service';
 import { SequenceService } from '../../common/sequence/sequence.service';
+import { DispatchStatus } from '@prisma/client';
 import { Decimal } from '@prisma/client/runtime/library';
+import {
+  DispatchQueuePage,
+  DispatchQueueView,
+  dispatchQueuePageQuery,
+} from './dispatch-queue-page';
 import { getAdvancedScope, getSalesScope } from '../../common/utils/rbac.util';
 import { CreateDispatchDto } from './dto/create-dispatch.dto';
 import { ConfirmDeliveryDto } from './dto/confirm-delivery.dto';
@@ -563,6 +569,7 @@ export class DispatchService {
       dateFrom?: string;
       dateTo?: string;
       compact?: boolean;
+      sort?: 'delivered';
     },
   ) {
     const scope = getSalesScope(userId, role, 'Dispatch');
@@ -621,6 +628,10 @@ export class DispatchService {
             { transporterName: { contains: q, mode: 'insensitive' } },
             { driverName: { contains: q, mode: 'insensitive' } },
             { receivedBy: { contains: q, mode: 'insensitive' } },
+            { receiverPhone: { contains: q, mode: 'insensitive' } },
+            { driverPhone: { contains: q, mode: 'insensitive' } },
+            { deliveryAddress: { contains: q, mode: 'insensitive' } },
+            { currentLocation: { contains: q, mode: 'insensitive' } },
             { salesOrder: { orderNumber: { contains: q, mode: 'insensitive' } } },
             { salesOrder: { customer: { companyName: { contains: q, mode: 'insensitive' } } } },
             { salesOrder: { customer: { contactPerson: { contains: q, mode: 'insensitive' } } } },
@@ -652,7 +663,9 @@ export class DispatchService {
         this.prisma.dispatch.findMany({
           where,
           select: this.dispatchListSelect as any,
-          orderBy: { createdAt: 'desc' },
+          orderBy: options?.sort === 'delivered'
+            ? [{ deliveredAt: { sort: 'desc', nulls: 'last' } }, { createdAt: 'desc' }, { id: 'desc' }]
+            : [{ createdAt: 'desc' }, { id: 'desc' }],
           skip,
           take: limit,
         }),
@@ -2442,6 +2455,7 @@ export class DispatchService {
       limit?: number;
       search?: string;
       onlyRemaining?: boolean;
+      view?: DispatchQueueView;
     },
   ) {
     // 1. Resolve & NORMALIZE category filter for the Dispatch user (fixes "Category 1" !== "D1" bug)
@@ -2499,47 +2513,36 @@ export class DispatchService {
     const isD1User = userCategory === 'D1';
 
     const queueCacheKey = `${companyId || 'default'}:${userCategory || 'ALL'}:${isSuperAdmin ? 'SA' : 'STD'}`;
-    const cachedQueue = this.queueCache.get(queueCacheKey);
-    if (cachedQueue && cachedQueue.expiresAt > Date.now()) {
-      let cachedOrders = cachedQueue.orders;
-      if (options?.onlyRemaining) {
-        cachedOrders = cachedOrders.filter((o: any) => o.isPartiallyDispatched);
+    const requestedPage = options?.page;
+    const limit = Math.min(100, Math.max(1, options?.limit ?? 25));
+    let page = 1;
+    let window: DispatchQueuePage | undefined;
+    if (requestedPage !== undefined) {
+      const view = options?.view ?? (options?.onlyRemaining ? 'remaining' : undefined);
+      const safePage = Number.isSafeInteger(requestedPage) ? Math.max(1, requestedPage) : 1;
+      [window] = await this.prisma.$queryRaw<DispatchQueuePage[]>(
+        dispatchQueuePageQuery({
+          companyId,
+          category: userCategory,
+          isSuperAdmin,
+          view,
+          search: options?.search,
+          page: safePage,
+          limit,
+        }),
+      );
+      page = Math.min(safePage, Math.max(1, Math.ceil(window.total / limit)));
+      if (!window.orderIds.length) {
+        return this.dispatchQueueResponse([], window, page, limit, options?.view);
       }
-      if (options?.search) {
-        const tokens = options.search.toLowerCase().split(/\s+/).filter(Boolean);
-        cachedOrders = cachedOrders.filter((o: any) => {
-          const itemsText = (o.items || [])
-            .map((it: any) => `${it.productName || ''} ${it.productCode || ''} ${it.workOrderNumber || ''}`)
-            .join(' ');
-          const hay = `${o.orderNo || ''} ${o.orderId || ''} ${o.customerName || ''} ${o.salesperson || ''} ${o.deliveryAddress || ''} ${o.workOrderNumber || ''} ${itemsText}`.toLowerCase();
-          return tokens.every((t) => hay.includes(t));
-        });
-      }
-      if (options?.page !== undefined) {
-        const page = Math.max(1, options.page);
-        const limit = options.limit ?? 25;
-        const total = cachedOrders.length;
-        const start = (page - 1) * limit;
-        const paged = cachedOrders.slice(start, start + limit);
-        return {
-          data: paged,
-          items: paged,
-          pagination: {
-            page,
-            limit,
-            total,
-            totalPages: Math.max(1, Math.ceil(total / limit)),
-          },
-          summary: {
-            totalOrders: total,
-            totalPartialOrders: cachedQueue.totalPartialOrders,
-            totalRemainingQty: cachedQueue.totalRemainingQty,
-          },
-        };
-      }
-      return options?.limit ? cachedOrders.slice(0, options.limit) : cachedOrders;
     }
 
+    const cachedQueue = requestedPage === undefined ? this.queueCache.get(queueCacheKey) : undefined;
+    if (cachedQueue && cachedQueue.expiresAt > Date.now()) {
+      return this.filterLegacyQueue(cachedQueue.orders, options);
+    }
+
+    const pageOrderIds = window?.orderIds;
     let soWhereStatus: any = { notIn: ['CANCELLED', 'LOST', 'DRAFT'] };
     let soWhereExtra: any = {};
 
@@ -2606,6 +2609,7 @@ export class DispatchService {
               salesOrder: {
                 customer: { companyId },
                 status: { in: ['READY_FOR_DISPATCH', 'COMPLETED'] },
+                ...(pageOrderIds ? { id: { in: pageOrderIds } } : {}),
               },
             },
             select: {
@@ -2642,6 +2646,7 @@ export class DispatchService {
             },
           })
           .catch((err) => {
+            if (window) throw err;
             console.warn('[getDispatchQueue] allocations query failed:', err);
             return [];
           }),
@@ -2659,8 +2664,10 @@ export class DispatchService {
                   ],
                 },
                 workOrderTenantScope,
+                ...(pageOrderIds ? [{ productionPlan: { salesOrderId: { in: pageOrderIds } } }] : []),
               ],
             },
+            ...(pageOrderIds ? { orderBy: { id: 'asc' } } : {}),
             select: {
               id: true,
               workOrderNumber: true,
@@ -2736,6 +2743,7 @@ export class DispatchService {
             },
           })
           .catch((woErr) => {
+            if (window) throw woErr;
             console.warn('[getDispatchQueue] Failed to query ready work orders:', woErr);
             return [];
           }),
@@ -2746,7 +2754,9 @@ export class DispatchService {
             where: {
               status: 'READY_FOR_DISPATCH',
               product: { companyId },
+              ...(pageOrderIds ? { workOrder: { productionPlan: { salesOrderId: { in: pageOrderIds } } } } : {}),
             },
+            ...(pageOrderIds ? { orderBy: { id: 'asc' } } : {}),
             select: {
               id: true,
               workOrderId: true,
@@ -2828,6 +2838,7 @@ export class DispatchService {
             },
           })
           .catch((fgErr) => {
+            if (window) throw fgErr;
             console.warn('[getDispatchQueue] Failed to query ready finished goods:', fgErr);
             return [];
           }),
@@ -2838,6 +2849,7 @@ export class DispatchService {
               deletedAt: null,
               ...(companyId && !isSuperAdmin ? { customer: { companyId } } : {}),
               ...soWhereExtra,
+              ...(pageOrderIds ? { id: { in: pageOrderIds } } : {}),
             },
             select: {
               id: true,
@@ -2882,6 +2894,7 @@ export class DispatchService {
                 },
               },
               items: {
+                ...(pageOrderIds ? { orderBy: { id: 'asc' } } : {}),
                 select: {
                   id: true,
                   productId: true,
@@ -2907,6 +2920,7 @@ export class DispatchService {
             },
           })
           .catch((soErr) => {
+            if (window) throw soErr;
             console.warn('[getDispatchQueue] Failed to query ready trading sales orders:', soErr);
             return [];
           }),
@@ -3303,7 +3317,7 @@ export class DispatchService {
           where: {
             salesOrderItemId: { in: allSoItemIds },
             dispatch: {
-              status: { notIn: ['CANCELLED', 'REJECTED'] as any },
+              status: { in: Object.values(DispatchStatus) },
             },
           },
           _sum: { quantity: true },
@@ -3312,6 +3326,7 @@ export class DispatchService {
           dispatchedBySoItem.set(g.salesOrderItemId, Number(g._sum.quantity || 0));
         }
       } catch (aggErr) {
+        if (window) throw aggErr;
         console.warn('[getDispatchQueue] dispatchItem.groupBy skipped:', aggErr);
       }
     }
@@ -3350,7 +3365,16 @@ export class DispatchService {
       })
       .filter((order: any) => order.items.length > 0);
 
-    // Sort newest first by orderDate / numeric order number
+    if (window) {
+      const pageRowsByOrderId = new Map(orders.map((order) => [order.salesOrderId, order]));
+      const rows = window.orderIds.flatMap((id) => {
+        const order = pageRowsByOrderId.get(id);
+        return order ? [order] : [];
+      });
+      return this.dispatchQueueResponse(rows, window, page, limit, options?.view);
+    }
+
+    // Sort newest first by orderDate / order number
     orders.sort((a: any, b: any) => {
       const tA = a.orderDate ? new Date(a.orderDate).getTime() : 0;
       const tB = b.orderDate ? new Date(b.orderDate).getTime() : 0;
@@ -3368,45 +3392,50 @@ export class DispatchService {
       totalRemainingQty,
     });
 
-    if (options?.onlyRemaining) {
-      orders = orders.filter((o: any) => o.isPartiallyDispatched);
-    }
+    return this.filterLegacyQueue(orders, options);
+  }
 
+  private dispatchQueueResponse(
+    rows: any[],
+    result: DispatchQueuePage,
+    page: number,
+    limit: number,
+    view?: DispatchQueueView,
+  ) {
+    return {
+      data: rows,
+      ...(view ? {} : { items: rows }),
+      pagination: {
+        page,
+        limit,
+        total: result.total,
+        totalPages: Math.max(1, Math.ceil(result.total / limit)),
+      },
+      summary: {
+        totalOrders: result.total,
+        totalPendingOrders: result.pending,
+        totalPartialOrders: result.remaining,
+        totalRemainingQty: Number(result.remainingQuantity),
+      },
+    };
+  }
+
+  private filterLegacyQueue(
+    orders: any[],
+    options?: { onlyRemaining?: boolean; search?: string; limit?: number },
+  ) {
+    let filtered = options?.onlyRemaining ? orders.filter((order) => order.isPartiallyDispatched) : orders;
     if (options?.search) {
       const tokens = options.search.toLowerCase().split(/\s+/).filter(Boolean);
-      orders = orders.filter((o: any) => {
-        const itemsText = (o.items || [])
-          .map((it: any) => `${it.productName || ''} ${it.productCode || ''} ${it.workOrderNumber || ''}`)
+      filtered = filtered.filter((order) => {
+        const itemsText = order.items
+          .map((item: any) => `${item.productName || ''} ${item.productCode || ''} ${item.workOrderNumber || ''}`)
           .join(' ');
-        const hay = `${o.orderNo || ''} ${o.orderId || ''} ${o.customerName || ''} ${o.salesperson || ''} ${o.deliveryAddress || ''} ${o.workOrderNumber || ''} ${itemsText}`.toLowerCase();
-        return tokens.every((t) => hay.includes(t));
+        const haystack = `${order.orderNo || ''} ${order.orderId || ''} ${order.customerName || ''} ${order.salesperson || ''} ${order.deliveryAddress || ''} ${order.workOrderNumber || ''} ${itemsText}`.toLowerCase();
+        return tokens.every((token) => haystack.includes(token));
       });
     }
-
-    if (options?.page !== undefined) {
-      const page = Math.max(1, options.page);
-      const limit = options.limit ?? 25;
-      const total = orders.length;
-      const start = (page - 1) * limit;
-      const paged = orders.slice(start, start + limit);
-      return {
-        data: paged,
-        items: paged,
-        pagination: {
-          page,
-          limit,
-          total,
-          totalPages: Math.max(1, Math.ceil(total / limit)),
-        },
-        summary: {
-          totalOrders: total,
-          totalPartialOrders,
-          totalRemainingQty,
-        },
-      };
-    }
-
-    return options?.limit ? orders.slice(0, options.limit) : orders;
+    return options?.limit ? filtered.slice(0, options.limit) : filtered;
   }
 
   /**

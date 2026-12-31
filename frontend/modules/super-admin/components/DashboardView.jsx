@@ -166,12 +166,15 @@ export default function DashboardView({
     const outstanding = f.outstanding ?? k.outstandingReceivables ?? 0;
     const overdue = f.overdue ?? k.overdueAmount ?? 0;
     const netProfit = k.estimatedNetProfit ?? (totalSales - totalExpense);
-    const profitMargin = totalSales > 0 ? Number(((netProfit / totalSales) * 100).toFixed(1)) : 0;
-    const collectionEfficiency = totalSales > 0 ? Number(((paymentReceived / totalSales) * 100).toFixed(1)) : 0;
+    const profitMargin = totalSales > 0 ? Number(((netProfit / totalSales) * 100).toFixed(1)) : null;
+    const collectionEfficiency = totalSales > 0 ? Number(((paymentReceived / totalSales) * 100).toFixed(1)) : null;
 
     return {
       totalSalesVal: totalSales,
       totalOrdersCount: f.confirmedOrders ?? k.totalOrdersCount ?? 0,
+      bookedOrderCount: f.bookedOrderCount,
+      bookedOrderValue: f.bookedOrderValue,
+      hasPostedInvoiceHistory: f.hasPostedInvoiceHistory !== false,
       salesGrowthPercent: f.salesGrowthPercent ?? k.salesGrowthPercent ?? null,
       revenueCollected: paymentReceived,
       collectionEfficiency,
@@ -211,7 +214,9 @@ export default function DashboardView({
 
       // Collections & Lists
       lowStockAlertList: backendStats?.lowStockAlertList || [],
-      monthlyPerformance: backendStats?.monthlyPerformance || [],
+      monthlyPerformance: (backendStats?.monthlyPerformance ?? []).map((month) =>
+        month.hasPostedInvoices === false ? { ...month, estimatedProfit: null } : month
+      ),
       monthlyRevenueData: backendStats?.monthlyRevenueData || [],
       monthlyProductionData: backendStats?.monthlyProductionData || [],
       salesDispatchTrendData: backendStats?.salesDispatchTrendData || [],
@@ -584,7 +589,7 @@ export default function DashboardView({
         gap: '16px',
         marginBottom: '24px'
       }}>
-        {/* Total Booked Sales */}
+        {/* Posted invoices and booked orders */}
         <div className="sa-financial-card" style={{ '--kpi-accent': '#2563eb', borderTop: '4px solid #2563eb' }}>
           <div className="sa-card-top">
             <span className="sa-card-label">Total Invoiced Sales</span>
@@ -595,12 +600,21 @@ export default function DashboardView({
           <div className="sa-card-val-row">
             <span className="sa-card-val">{formatCurrency(fin.totalSalesVal)}</span>
           </div>
-          <div className="sa-card-subtext">{fin.totalOrdersCount} Orders With Posted Invoices</div>
+          <div className="sa-card-subtext">
+            {fin.totalOrdersCount > 0
+              ? `${fin.totalOrdersCount} orders with posted invoices`
+              : 'No posted invoices in this period'}
+          </div>
+          {fin.bookedOrderCount !== undefined && (
+            <div className="sa-card-subtext">
+              {formatNumber(fin.bookedOrderCount)} booked orders · {formatCurrency(fin.bookedOrderValue)}
+            </div>
+          )}
           <div className="sa-card-footer">
             <span className={fin.salesGrowthPercent !== null && fin.salesGrowthPercent < 0 ? "kpi-danger" : "kpi-success"}>
               {fin.salesGrowthPercent !== null
                 ? `${fin.salesGrowthPercent >= 0 ? '↑ +' : '↓ '}${fin.salesGrowthPercent}% vs Prior Period`
-                : 'Posted and paid invoices'}
+                : 'Based on invoice posting dates'}
             </span>
           </div>
         </div>
@@ -618,8 +632,10 @@ export default function DashboardView({
           </div>
           <div className="sa-card-subtext">Finance-Verified Cash Realized</div>
           <div className="sa-card-footer">
-            <span className="kpi-success" style={{ fontWeight: 700 }}>
-              {fin.collectionEfficiency}% of Period Invoiced Sales
+            <span className={fin.collectionEfficiency === null ? 'kpi-warning' : 'kpi-success'} style={{ fontWeight: 700 }}>
+              {fin.collectionEfficiency === null
+                ? 'Collection ratio unavailable without invoiced sales'
+                : `${fin.collectionEfficiency}% of period invoiced sales`}
             </span>
           </div>
         </div>
@@ -633,17 +649,21 @@ export default function DashboardView({
             </div>
           </div>
           <div className="sa-card-val-row">
-            <span className="sa-card-val">{formatCurrency(fin.outstandingReceivables)}</span>
+            <span className="sa-card-val">{fin.hasPostedInvoiceHistory ? formatCurrency(fin.outstandingReceivables) : 'Unavailable'}</span>
           </div>
           <div className="sa-card-subtext">
-            {fin.pendingInvoicesCount} open invoices across {fin.activeCustomersCount} customers
+            {fin.hasPostedInvoiceHistory
+              ? `${fin.pendingInvoicesCount} open invoices across ${fin.activeCustomersCount} customers`
+              : 'No posted invoices in the ERP register'}
             {fin.receivablesAsOf && ` as of ${fin.receivablesAsOf}`}
           </div>
-          <div className="sa-card-footer">
-            <span className={fin.overdueAmount > 0 ? "kpi-danger" : "kpi-success"}>
-              {fin.overdueAmount > 0 ? `⚠️ ${formatCurrency(fin.overdueAmount)} Overdue` : 'Zero Overdue Debt'}
-            </span>
-          </div>
+          {fin.hasPostedInvoiceHistory && (
+            <div className="sa-card-footer">
+              <span className={fin.overdueAmount > 0 ? 'kpi-danger' : 'kpi-success'}>
+                {fin.overdueAmount > 0 ? `${formatCurrency(fin.overdueAmount)} overdue on posted invoices` : 'No overdue posted invoices'}
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Total Operating Expense */}
@@ -663,7 +683,7 @@ export default function DashboardView({
           </div>
         </div>
 
-        {/* Net Operating Profit */}
+        {/* Invoiced sales less tracked expenses */}
         <div className="sa-financial-card" style={{ '--kpi-accent': '#6366f1', borderTop: '4px solid #6366f1' }}>
           <div className="sa-card-top">
             <span className="sa-card-label">Sales Less Tracked Expenses</span>
@@ -672,14 +692,16 @@ export default function DashboardView({
             </div>
           </div>
           <div className="sa-card-val-row">
-            <span className="sa-card-val" style={{ color: fin.estimatedNetProfit >= 0 ? '#10b981' : '#ef4444' }}>
-              {formatCurrency(fin.estimatedNetProfit)}
+            <span className="sa-card-val" style={{ color: fin.totalOrdersCount === 0 ? undefined : fin.estimatedNetProfit >= 0 ? '#10b981' : '#ef4444' }}>
+              {fin.totalOrdersCount > 0 ? formatCurrency(fin.estimatedNetProfit) : 'Unavailable'}
             </span>
           </div>
           <div className="sa-card-subtext">Invoiced Sales Less Recorded Expenses</div>
           <div className="sa-card-footer">
-            <span className={fin.profitMarginPercent >= 20 ? 'kpi-success' : fin.profitMarginPercent >= 0 ? 'kpi-warning' : 'kpi-danger'}>
-              {fin.profitMarginPercent}% of Invoiced Sales
+            <span className={fin.profitMarginPercent === null ? 'kpi-warning' : fin.profitMarginPercent >= 20 ? 'kpi-success' : fin.profitMarginPercent >= 0 ? 'kpi-warning' : 'kpi-danger'}>
+              {fin.profitMarginPercent === null
+                ? 'Margin unavailable without invoiced sales'
+                : `${fin.profitMarginPercent}% of invoiced sales`}
             </span>
           </div>
         </div>
@@ -714,7 +736,7 @@ export default function DashboardView({
               <h3 className="card-title">Fiscal Performance: Revenue vs Realization vs Costs</h3>
               <p className="card-subtitle">Recognized Sales vs Verified Cash vs Tracked Costs (₹ in Lakhs)</p>
             </div>
-            <span className="dashboard-badge badge-success">4-Month P&L Telemetry</span>
+            <span className="dashboard-badge badge-info">Last 4 Months</span>
           </div>
 
           <div style={{ width: '100%', minWidth: 0, height: '300px' }}>
@@ -730,7 +752,7 @@ export default function DashboardView({
                     <Bar dataKey="revenue" name="Invoiced Sales (₹L)" fill="#2563eb" radius={[4, 4, 0, 0]} barSize={22} />
                     <Bar dataKey="collected" name="Cash Collected (₹L)" fill="#10b981" radius={[4, 4, 0, 0]} barSize={22} />
                     <Bar dataKey="expense" name="Expenditure (₹L)" fill="#ef4444" radius={[4, 4, 0, 0]} barSize={22} />
-                    <Line type="monotone" dataKey="estimatedProfit" name="Net Profit (₹L)" stroke="#8b5cf6" strokeWidth={3} dot={{ r: 4 }} />
+                    <Line type="monotone" dataKey="estimatedProfit" name="Sales Less Tracked Expenses (₹L)" stroke="#8b5cf6" strokeWidth={3} dot={{ r: 4 }} />
                   </ComposedChart>
                 )}
               </ResponsiveWrapper>
@@ -746,7 +768,7 @@ export default function DashboardView({
                   <th style={{ textAlign: 'right' }}>Invoiced Sales</th>
                   <th style={{ textAlign: 'right' }}>Cash Collected</th>
                   <th style={{ textAlign: 'right' }}>Total Expense</th>
-                  <th style={{ textAlign: 'right' }}>Est. Net Profit</th>
+                  <th style={{ textAlign: 'right' }}>Sales Less Tracked Expenses</th>
                 </tr>
               </thead>
               <tbody>
@@ -756,8 +778,8 @@ export default function DashboardView({
                     <td style={{ textAlign: 'right', fontWeight: 750, color: '#2563eb' }}>₹{row.revenue} L</td>
                     <td style={{ textAlign: 'right', fontWeight: 750, color: '#10b981' }}>₹{row.collected} L</td>
                     <td style={{ textAlign: 'right', color: '#ef4444' }}>₹{row.expense} L</td>
-                    <td style={{ textAlign: 'right', fontWeight: 800, color: row.estimatedProfit >= 0 ? '#8b5cf6' : '#dc2626' }}>
-                      ₹{row.estimatedProfit} L
+                    <td style={{ textAlign: 'right', fontWeight: 800, color: row.estimatedProfit === null ? undefined : row.estimatedProfit >= 0 ? '#8b5cf6' : '#dc2626' }}>
+                      {row.estimatedProfit === null ? 'Unavailable' : `₹${row.estimatedProfit} L`}
                     </td>
                   </tr>
                 ))}
@@ -771,14 +793,20 @@ export default function DashboardView({
           <div className="card-header" style={{ marginBottom: '14px' }}>
             <div className="card-heading">
               <h3 className="card-title">Receivables Aging Analysis</h3>
-              <p className="card-subtitle">Outstanding debtor risk by aging buckets (Total {formatCurrency(fin.outstandingReceivables)})</p>
+              <p className="card-subtitle">
+                {fin.hasPostedInvoiceHistory
+                  ? `Outstanding posted invoices by age (total ${formatCurrency(fin.outstandingReceivables)})`
+                  : 'No posted invoices available to age for this date'}
+              </p>
             </div>
-            <span className={`dashboard-badge ${fin.overdueAmount > 0 ? 'badge-danger' : 'badge-success'}`}>
-              {fin.overdueAmount > 0 ? `${formatCurrency(fin.overdueAmount)} Overdue` : 'Healthy Debt'}
-            </span>
+            {fin.hasPostedInvoiceHistory && (
+              <span className={`dashboard-badge ${fin.overdueAmount > 0 ? 'badge-danger' : 'badge-success'}`}>
+                {fin.overdueAmount > 0 ? `${formatCurrency(fin.overdueAmount)} overdue` : 'No overdue posted invoices'}
+              </span>
+            )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', marginBottom: '18px' }}>
+          {fin.hasPostedInvoiceHistory && <div style={{ display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', marginBottom: '18px' }}>
             <div style={{ width: '140px', height: '140px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
               {mounted && (
                 <PieChart width={140} height={140}>
@@ -814,7 +842,7 @@ export default function DashboardView({
                 </div>
               ))}
             </div>
-          </div>
+          </div>}
 
           <div style={{
             background: '#eff6ff',
@@ -828,7 +856,7 @@ export default function DashboardView({
             justifyContent: 'space-between',
             gap: '8px'
           }}>
-            <span>Overdue Debtor Control: {fin.activeCustomersCount} Active Debtors</span>
+            {fin.hasPostedInvoiceHistory && <span>{fin.activeCustomersCount} customers with open posted invoices</span>}
             <button
               type="button"
               onClick={() => handleNavigate('analytics', 'finance')}

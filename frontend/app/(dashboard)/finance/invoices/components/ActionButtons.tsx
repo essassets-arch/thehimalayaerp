@@ -2,9 +2,9 @@
 
 import React, { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import axios from 'axios';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
+import { backendFetch } from '@/lib/backendFetch';
 import { Send, FileX, XCircle } from 'lucide-react';
 import {
   Dialog,
@@ -19,19 +19,20 @@ import { Textarea } from '@/components/ui/textarea';
 interface ActionButtonsProps {
   invoiceId: string;
   status: string;
+  disabled?: boolean;
 }
 
-export function ActionButtons({ invoiceId, status }: ActionButtonsProps) {
+export function ActionButtons({ invoiceId, status, disabled }: ActionButtonsProps) {
   const queryClient = useQueryClient();
   const [dialogConfig, setDialogConfig] = useState<{
     isOpen: boolean;
-    action: string;
+    successMessage: string;
     endpoint: string;
     title: string;
     description: string;
   }>({
     isOpen: false,
-    action: '',
+    successMessage: '',
     endpoint: '',
     title: '',
     description: ''
@@ -40,23 +41,24 @@ export function ActionButtons({ invoiceId, status }: ActionButtonsProps) {
   const [remarks, setRemarks] = useState('');
 
   const mutation = useMutation({
-    mutationFn: async () => {
-      const res = await axios.post(`/api/backend${dialogConfig.endpoint}`, {
-        remarks: remarks.trim() || undefined
-      });
-      return res.data;
-    },
-    onSuccess: () => {
-      const actionName = dialogConfig.action.toLowerCase().replace(/_/g, ' ');
-      toast.success(`Invoice ${actionName} successfully`);
-      queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] });
-      queryClient.invalidateQueries({ queryKey: ['workflow-history', 'INVOICE', invoiceId] });
-      queryClient.invalidateQueries({ queryKey: ['invoice-list'] });
-      setDialogConfig({ ...dialogConfig, isOpen: false });
+    mutationFn: () => backendFetch(`/api/backend${dialogConfig.endpoint}`, {
+      method: 'POST',
+      body: { remarks: remarks.trim() || undefined },
+    }),
+    onSuccess: async () => {
+      toast.success(dialogConfig.successMessage);
+      setDialogConfig((previous) => ({ ...previous, isOpen: false }));
       setRemarks('');
+      queryClient.removeQueries({ queryKey: ['invoice-list'], type: 'inactive' });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['invoice', invoiceId] }),
+        queryClient.invalidateQueries({ queryKey: ['workflow-history', 'INVOICE', invoiceId] }),
+        queryClient.invalidateQueries({ queryKey: ['invoice-list'] }),
+        queryClient.invalidateQueries({ queryKey: ['unpaid-invoices'] }),
+      ]);
     },
-    onError: (err: any) => {
-      toast.error(`Failed: ${err.response?.data?.message || err.message}`);
+    onError: (error) => {
+      toast.error(`Invoice action failed. ${error.message}`);
     }
   });
 
@@ -68,9 +70,10 @@ export function ActionButtons({ invoiceId, status }: ActionButtonsProps) {
         key="post" 
         variant="default"
         className="bg-blue-600 hover:bg-blue-700"
+        disabled={disabled || mutation.isPending}
         onClick={() => setDialogConfig({
           isOpen: true,
-          action: 'POST',
+          successMessage: 'Invoice posted successfully',
           endpoint: `/finance/invoices/${invoiceId}/post`,
           title: 'Post Invoice',
           description: 'This will lock the invoice and update the customer ledger.'
@@ -83,9 +86,10 @@ export function ActionButtons({ invoiceId, status }: ActionButtonsProps) {
       <Button 
         key="cancel" 
         variant="outline"
+        disabled={disabled || mutation.isPending}
         onClick={() => setDialogConfig({
           isOpen: true,
-          action: 'CANCEL',
+          successMessage: 'Invoice cancelled successfully',
           endpoint: `/finance/invoices/${invoiceId}/cancel`,
           title: 'Cancel Invoice',
           description: 'Cancel this draft invoice.'
@@ -99,9 +103,10 @@ export function ActionButtons({ invoiceId, status }: ActionButtonsProps) {
       <Button 
         key="void" 
         variant="destructive"
+        disabled={disabled || mutation.isPending}
         onClick={() => setDialogConfig({
           isOpen: true,
-          action: 'VOID',
+          successMessage: 'Invoice voided successfully',
           endpoint: `/finance/invoices/${invoiceId}/void`,
           title: 'Void Invoice',
           description: 'Are you sure you want to void this posted invoice? This will require approval and reverse ledger entries.'

@@ -2,8 +2,8 @@
 
 import React from 'react';
 import { useQuery } from '@tanstack/react-query';
-import axios from 'axios';
-import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useParams, useSearchParams } from 'next/navigation';
 import { EntityHeader } from '@/components/erp/common/EntityHeader';
 import { ActionButtons } from '../components/ActionButtons';
 import { WorkflowTimeline } from '@/components/erp/workflow/WorkflowTimeline';
@@ -12,51 +12,72 @@ import { AttachmentUploader } from '@/components/erp/communication/AttachmentUpl
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ArrowLeft } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { Button, buttonVariants } from '@/components/ui/button';
+import { backendFetch } from '@/lib/backendFetch';
+import { useAuthStore } from '@/store/authStore';
+import { formatInvoiceAmount, type InvoiceDetail } from '../invoice';
 
 export default function InvoiceDetailsPage() {
   const params = useParams();
-  const router = useRouter();
+  const queueQuery = useSearchParams().toString();
+  const userId = useAuthStore((state) => state.user?.id);
   const id = params.id as string;
 
-  const { data: invoice, isLoading } = useQuery({
-    queryKey: ['invoice', id],
-    queryFn: async () => {
-      const res = await axios.get(`/api/backend/finance/invoices/${id}`);
-      return res.data;
-    }
+  const { data: invoice, error, isFetching, refetch } = useQuery({
+    queryKey: ['invoice', id, userId],
+    queryFn: () => backendFetch<InvoiceDetail>(`/api/backend/finance/invoices/${id}`, { cacheTtlMs: 0 }),
+    staleTime: 0,
   });
+  const backLink = (
+    <Link href={{ pathname: '/finance/invoices', search: queueQuery }} className={buttonVariants({ variant: 'ghost' })}>
+      <ArrowLeft aria-hidden="true" /> Back to Invoices
+    </Link>
+  );
 
-  if (isLoading || !invoice) {
-    return <div className="p-8">Loading invoice details...</div>;
+  if (isFetching && !invoice) {
+    return <p role="status" className="p-8">Loading invoice details…</p>;
+  }
+
+  if (error || !invoice) {
+    return (
+      <div className="space-y-4 p-8">
+        {backLink}
+        <p role="alert">Unable to load invoice details. {error?.message}</p>
+        <Button variant="outline" onClick={() => void refetch()} disabled={isFetching}>Retry</Button>
+      </div>
+    );
   }
 
   const status = invoice.workflowState?.code || invoice.status;
   const so = invoice.salesOrder;
   const customer = so.customer;
 
-  const totalAmount = invoice.items?.reduce((sum: number, item: any) => sum + Number(item.amount), 0) || 0;
-  const paidAmount = invoice.paymentAllocations?.reduce((sum: number, alloc: any) => sum + Number(alloc.amount), 0) || 0;
-
   const headerDetails = [
-    { label: 'Sales Order', value: so.orderNumber },
+    { label: 'Sales order', value: so.orderNumber },
     { label: 'Customer', value: customer.companyName },
-    { label: 'Total Amount', value: `₹${totalAmount.toFixed(2)}` },
-    { label: 'Paid Amount', value: `₹${paidAmount.toFixed(2)}` },
+    { label: 'Invoice total', value: formatInvoiceAmount(invoice.totalAmount) },
+    { label: 'Paid amount', value: formatInvoiceAmount(invoice.paymentAllocations.reduce((sum, allocation) => sum + Number(allocation.amount), 0)) },
   ];
+  if (invoice.dispatch) headerDetails.push({ label: 'Dispatch', value: invoice.dispatch.dispatchNo });
 
   return (
     <div className="container mx-auto py-8 max-w-7xl px-4 sm:px-6 lg:px-8 space-y-6">
-      <Button variant="ghost" onClick={() => router.back()} className="mb-4">
-        <ArrowLeft className="mr-2 h-4 w-4" /> Back to Invoices
-      </Button>
+      {backLink}
 
-      <EntityHeader 
-        title={`Invoice: ${invoice.id.slice(0, 8)}`}
+      <EntityHeader
+        title={invoice.invoiceNumber}
         status={status}
-        details={headerDetails}
-        actions={<ActionButtons invoiceId={id} status={status} />}
+        actions={<ActionButtons invoiceId={id} status={status} disabled={isFetching} />}
       />
+
+      <dl className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2 lg:flex lg:flex-wrap lg:gap-8">
+        {headerDetails.map(({ label, value }) => (
+          <div key={label}>
+            <dt className="text-sm text-muted-foreground">{label}</dt>
+            <dd className="font-medium">{value}</dd>
+          </div>
+        ))}
+      </dl>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <div className="lg:col-span-2 space-y-6">
@@ -74,18 +95,15 @@ export default function InvoiceDetailsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {invoice.items?.map((item: any) => (
+                  {invoice.items.map((item) => (
                     <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.salesOrderItem?.productId || 'Unknown'}</TableCell>
-                      <TableCell>{item.quantity}</TableCell>
-                      <TableCell className="text-right">₹{Number(item.amount).toFixed(2)}</TableCell>
+                      <TableCell data-label="Product ID" className="font-medium">{item.salesOrderItem?.productId || 'Unknown'}</TableCell>
+                      <TableCell data-label="Qty">{item.quantity}</TableCell>
+                      <TableCell data-label="Amount" className="text-right">{formatInvoiceAmount(item.amount)}</TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
               </Table>
-              <div className="flex justify-end mt-4 text-lg font-bold">
-                Total: ₹{totalAmount.toFixed(2)}
-              </div>
             </CardContent>
           </Card>
 
@@ -94,7 +112,7 @@ export default function InvoiceDetailsPage() {
               <CardTitle>Payment Allocations</CardTitle>
             </CardHeader>
             <CardContent>
-              {invoice.paymentAllocations?.length === 0 ? (
+              {invoice.paymentAllocations.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No payments allocated yet.</p>
               ) : (
                 <Table>
@@ -106,11 +124,11 @@ export default function InvoiceDetailsPage() {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {invoice.paymentAllocations?.map((alloc: any) => (
+                    {invoice.paymentAllocations.map((alloc) => (
                       <TableRow key={alloc.id}>
-                        <TableCell className="font-medium">{alloc.payment?.paymentNo}</TableCell>
-                        <TableCell>{new Date(alloc.createdAt).toLocaleDateString()}</TableCell>
-                        <TableCell className="text-right text-green-600 font-bold">₹{Number(alloc.amount).toFixed(2)}</TableCell>
+                        <TableCell data-label="Payment No" className="font-medium">{alloc.payment?.paymentNo}</TableCell>
+                        <TableCell data-label="Date">{new Date(alloc.createdAt).toLocaleDateString()}</TableCell>
+                        <TableCell data-label="Amount" className="text-right font-bold text-green-600">{formatInvoiceAmount(alloc.amount)}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
