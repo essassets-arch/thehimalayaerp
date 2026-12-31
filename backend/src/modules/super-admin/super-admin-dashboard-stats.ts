@@ -742,6 +742,7 @@ export async function computeSuperAdminDashboardStats(
     const expense = monthlyExpenses.get(key) ?? 0;
     return {
       month,
+      hasPostedInvoices: monthlySales.has(key),
       revenue: Number((sales / 100000).toFixed(2)),
       collected: Number((collected / 100000).toFixed(2)),
       expense: Number((expense / 100000).toFixed(2)),
@@ -865,6 +866,9 @@ export async function computeSuperAdminDashboardStats(
 
     financial: {
       totalSales,
+      bookedOrderCount: toNumber(orders.bookedOrderCount),
+      bookedOrderValue: totalBooked,
+      hasPostedInvoiceHistory: finance.hasPostedInvoiceHistory,
       receivablesAsOf: getIstDateString(asOf),
       confirmedOrders,
       salesGrowthPercent,

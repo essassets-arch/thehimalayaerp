@@ -27,79 +27,11 @@ import {
   Layers,
   Clock,
 } from "lucide-react";
-import { matchesSmartSearch } from "@/shared/utils/smartSearch";
 
 import { backendFetch } from "@/lib/backendFetch";
 import { useAuth } from "@/shared/context/AuthContext";
-import { normalizeDispatchCategory } from "@/shared/utils/dispatchCategory";
 import PaginationControl from "@/shared/components/PaginationControl";
 import styles from "./dispatch-orders.module.css";
-
-interface Customer {
-  id: string;
-  companyName: string;
-  billingAddress?: ShippingAddress | string | null;
-  shippingAddress?: ShippingAddress | string | null;
-}
-
-interface ShippingAddress {
-  addressLine1?: string;
-  addressLine2?: string;
-  line1?: string;
-  line2?: string;
-  street?: string;
-  city?: string;
-  state?: string;
-  pincode?: string;
-  pinCode?: string;
-  zipCode?: string;
-  postalCode?: string;
-  country?: string;
-}
-
-interface SalesOrder {
-  id: string;
-  orderNumber: string;
-  requestedDeliveryDate?: string;
-  shippingAddress?: ShippingAddress | string | null;
-  customer?: Customer;
-}
-
-interface SalesOrderItem {
-  id: string;
-  productNameSnapshot: string;
-  product?: {
-    name?: string;
-    sku?: string;
-    dispatchCategory?: string;
-    dispatch_category?: string;
-  };
-}
-
-interface ProductionPlan {
-  id: string;
-  salesOrder?: SalesOrder;
-}
-
-interface WorkOrder {
-  id: string;
-  workOrderNumber: string;
-  status: string;
-  productionStatus?: string;
-  quantity: string | number;
-  sentToDispatchAt: string | null;
-  productionPlan?: ProductionPlan;
-  salesOrderItem?: SalesOrderItem;
-  qcInspections?: QCInspection[];
-}
-
-interface QCInspection {
-  id: string;
-  status: string;
-  approvedQuantity: string | number | null;
-  approvedAt: string | null;
-  createdAt: string;
-}
 
 interface HistoryDispatch {
   id: string;
@@ -161,8 +93,7 @@ interface PendingOrderGroup {
 }
 
 function normalizeKey(str?: string | null): string {
-  if (!str) return "";
-  return String(str).replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  return String(str || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
 }
 
 function isValidCustomerName(name?: any): boolean {
@@ -702,183 +633,94 @@ function formatAddress(salesOrder?: any, customer?: any, workOrder?: any, fallba
   return "—";
 }
 
-function isTradingProduct(item: any, productsMap?: Map<string, any>): boolean {
-  if (!item) return false;
-  const pType = String(item.productType || item.product_type || item.product?.productType || item.product?.product_type || "").toUpperCase();
-  if (pType === "TRADING" || item.isTrading === true || item.product?.isTrading === true) return true;
-  
-  const dCat = String(item.dispatchCategory || item.dispatch_category || item.product?.dispatchCategory || item.product?.dispatch_category || "").toUpperCase();
-  if (dCat === "D2" || dCat === "DISPATCH 2" || dCat === "DISPATCH_2" || dCat.includes("CAT 2") || dCat.includes("CATEGORY 2") || dCat === "2") return true;
-
-  const cat = String(item.category || item.product_family || item.product?.category || item.product?.product_family || "").toLowerCase();
-  if (cat.includes("trading") || cat.includes("rcc pipe") || cat.includes("frc cover") || cat.includes("coverblock") || cat.includes("cover block") || cat.includes("moulded") || cat.includes("others")) return true;
-
-  const name = String(item.productNameSnapshot || item.productName || item.product_name || item.name || item.product?.name || item.customProductName || "").toUpperCase();
-  if (
-    name.startsWith("FRCCP") ||
-    name.startsWith("FRCT") ||
-    name.startsWith("FRCSQRC") ||
-    name.startsWith("FRC") ||
-    name.startsWith("RCC") ||
-    name.startsWith("BTCB") ||
-    name.startsWith("WCB") ||
-    name.startsWith("PCB") ||
-    name.startsWith("HTCB") ||
-    name.startsWith("DTCB") ||
-    name.startsWith("MCB") ||
-    name.includes("FRC COVER") ||
-    name.includes("RCC PIPE") ||
-    name.includes("COVERBLOCK") ||
-    name.includes("COVER BLOCK") ||
-    name.includes("MOULDED")
-  ) return true;
-
-  const sku = String(item.sku || item.productSku || item.product_sku || item.productCode || item.productCodeSnapshot || item.product?.sku || "").toUpperCase();
-  if (
-    sku.startsWith("FRCCP") ||
-    sku.startsWith("FRCT") ||
-    sku.startsWith("FRCSQRC") ||
-    sku.startsWith("FRC") ||
-    sku.startsWith("RCC") ||
-    sku.startsWith("BTCB") ||
-    sku.startsWith("WCB") ||
-    sku.startsWith("PCB") ||
-    sku.startsWith("HTCB") ||
-    sku.startsWith("DTCB") ||
-    sku.startsWith("MCB") ||
-    sku.includes("COVERBLOCK") ||
-    sku.includes("COVER BLOCK")
-  ) return true;
-
-  if (item.productId && productsMap && productsMap.has(item.productId)) {
-    const p = productsMap.get(item.productId);
-    const pType2 = String(p.productType || p.product_type || "").toUpperCase();
-    if (pType2 === "TRADING" || p.isTrading === true) return true;
-    const dCat2 = String(p.dispatchCategory || p.dispatch_category || "").toUpperCase();
-    if (dCat2 === "D2" || dCat2.includes("2")) return true;
-    const cat2 = String(p.product_family || p.category || "").toLowerCase();
-    if (cat2.includes("trading") || cat2.includes("rcc pipe") || cat2.includes("frc cover") || cat2.includes("coverblock") || cat2.includes("cover block") || cat2.includes("moulded") || cat2.includes("others")) return true;
-    const pName = String(p.name || "").toUpperCase();
-    if (
-      pName.startsWith("FRCCP") ||
-      pName.startsWith("FRCT") ||
-      pName.startsWith("FRCSQRC") ||
-      pName.startsWith("FRC") ||
-      pName.startsWith("RCC") ||
-      pName.startsWith("BTCB") ||
-      pName.startsWith("WCB") ||
-      pName.startsWith("PCB") ||
-      pName.startsWith("HTCB") ||
-      pName.startsWith("DTCB") ||
-      pName.startsWith("MCB") ||
-      pName.includes("COVERBLOCK") ||
-      pName.includes("COVER BLOCK") ||
-      pName.includes("FRC COVER") ||
-      pName.includes("RCC PIPE") ||
-      pName.includes("MOULDED")
-    ) return true;
-    const pSku = String(p.sku || "").toUpperCase();
-    if (
-      pSku.startsWith("FRCCP") ||
-      pSku.startsWith("FRCT") ||
-      pSku.startsWith("FRCSQRC") ||
-      pSku.startsWith("FRC") ||
-      pSku.startsWith("RCC") ||
-      pSku.startsWith("BTCB") ||
-      pSku.startsWith("WCB") ||
-      pSku.startsWith("PCB") ||
-      pSku.startsWith("HTCB") ||
-      pSku.startsWith("DTCB") ||
-      pSku.startsWith("MCB") ||
-      pSku.includes("COVERBLOCK") ||
-      pSku.includes("COVER BLOCK")
-    ) return true;
-  }
-
-  if (pType === "MANUFACTURING" && (dCat === "D1" || !dCat)) return false;
-  if (cat.includes("frp covers") || cat.includes("frp gratings") || cat.includes("manufacturing")) return false;
-
-  return false;
+interface QueuePage<T> {
+  data: T[];
+  pagination: { page: number; total: number; totalPages: number };
+  summary?: { totalPendingOrders: number; totalPartialOrders: number };
 }
 
-function isRealSoNumber(no?: string | null): boolean {
-  if (!no) return false;
-  const s = String(no).trim().toUpperCase();
-  if (
-    s.startsWith("HCPPL") ||
-    s.includes("/2526/") ||
-    s.includes("/2627/") ||
-    s.includes("/2728/") ||
-    s.includes("/2425/") ||
-    s.startsWith("SO/") ||
-    (s.startsWith("SO-") &&
-      !s.startsWith("SO-2026-") &&
-      !s.startsWith("SO-TEST-") &&
-      !s.startsWith("SO-DISPATCH"))
-  ) {
-    return true;
+type DispatchOrdersTab = "pending" | "remaining" | "history";
+
+function mapQueueOrder(order: any): PendingOrderGroup {
+  const orderNumber = order.orderNo || order.orderId;
+  const customerName = resolveCustomerName(order, order.customer);
+  const salesPersonName = resolveSalesPersonName(order, order.customer) || "Sales Executive";
+  const projectName = resolveProjectName(order, order.customer);
+  const deliveryAddress = formatAddress(order, order.customer) || "—";
+  const uniqueItems = new Map<string, UnifiedPendingDispatchItem>();
+  for (const item of order.items) {
+    const remaining = Number(item.remainingQuantity);
+    const dispatched = Number(item.dispatchedQuantity);
+    const key = item.salesOrderItemId || item.workOrderId || item.allocationId;
+    uniqueItems.set(key, {
+      id: item.allocationId,
+      itemType: item.workOrderId ? "WORK_ORDER" : "TRADING_SALES_ORDER",
+      orderNumber,
+      orderDate: order.orderDate,
+      customerName,
+      salesPersonName,
+      projectName,
+      deliveryAddress,
+      productName: item.productName || "Direct Dispatch Item",
+      productSku: item.productCode,
+      approvedQuantity: remaining,
+      orderedQuantity: Number(item.orderedQuantity),
+      dispatchedQuantity: dispatched,
+      remainingQuantity: remaining,
+      isPartiallyDispatched: dispatched > 0 && remaining > 0,
+      salesOrderId: order.salesOrderId,
+      salesOrderItemId: item.salesOrderItemId,
+      workOrderId: item.workOrderId,
+      workOrderNumber: item.workOrderNumber,
+      productionPlanNumber: item.productionPlanNumber,
+      productId: item.productId,
+      dispatchCategory: item.dispatchCategory,
+    });
   }
-  if (
-    s.startsWith("WO/") ||
-    s.startsWith("WO-") ||
-    s.startsWith("WO_") ||
-    s.startsWith("SO-2026-") ||
-    s.startsWith("SO-TEST-") ||
-    s.startsWith("SO-DISPATCH") ||
-    s.startsWith("WO-FG") ||
-    s.startsWith("SO-DIRECT")
-  ) {
-    return false;
-  }
-  return s.length > 3 && s !== "N/A" && s !== "—";
+
+  const items = Array.from(uniqueItems.values());
+  return {
+    orderKey: order.salesOrderId || order.id,
+    orderNumber,
+    customerName,
+    salesPersonName,
+    projectName,
+    deliveryAddress,
+    salesOrderId: order.salesOrderId,
+    totalQty: items.reduce((sum, item) => sum + (item.remainingQuantity ?? 0), 0),
+    totalOrderedQty: items.reduce((sum, item) => sum + (item.orderedQuantity ?? 0), 0),
+    totalDispatchedQty: items.reduce((sum, item) => sum + (item.dispatchedQuantity ?? 0), 0),
+    isPartiallyDispatched: order.isPartiallyDispatched,
+    items,
+  };
 }
 
-function resolveSalesOrderNumber(salesOrder?: any, fallbackEntity?: any): string {
-  const candidates = [
-    salesOrder?.orderNumber,
-    salesOrder?.orderId,
-    salesOrder?.orderNo,
-    fallbackEntity?.salesOrderNumber,
-    fallbackEntity?.salesOrder?.orderNumber,
-    fallbackEntity?.productionPlan?.salesOrder?.orderNumber,
-    fallbackEntity?.workOrder?.productionPlan?.salesOrder?.orderNumber,
-    fallbackEntity?.orderNumber,
-    fallbackEntity?.orderNo,
-    fallbackEntity?.orderId,
-  ];
-
-  for (const cand of candidates) {
-    if (cand && typeof cand === "string" && isRealSoNumber(cand)) {
-      return cand.trim();
-    }
+function fetchDispatchOrdersPage(
+  category: string,
+  tab: DispatchOrdersTab,
+  page: number,
+  limit: number,
+  search: string,
+  cacheTtlMs: number,
+) {
+  const params = new URLSearchParams({
+    category,
+    page: String(page),
+    limit: String(limit),
+  });
+  if (search) params.set("search", search);
+  if (tab === "history") {
+    params.set("status", "DELIVERED");
+    params.set("sort", "delivered");
+    return backendFetch<QueuePage<HistoryDispatch>>(
+      `/api/backend/logistics/dispatches?${params}`,
+      { cacheTtlMs },
+    );
   }
-
-  for (const cand of candidates) {
-    if (cand && typeof cand === "string") {
-      const trimmed = cand.trim();
-      const upper = trimmed.toUpperCase();
-      if (
-        !upper.startsWith("WO/") &&
-        !upper.startsWith("WO-") &&
-        !upper.startsWith("WO_") &&
-        !upper.startsWith("SO-2026-") &&
-        !upper.startsWith("SO-TEST-") &&
-        !upper.startsWith("SO-DISPATCH") &&
-        !upper.startsWith("WO-FG") &&
-        trimmed.length > 2 &&
-        trimmed !== "N/A" &&
-        trimmed !== "—"
-      ) {
-        return trimmed;
-      }
-    }
-  }
-
-  return (
-    salesOrder?.orderNumber ||
-    fallbackEntity?.salesOrderNumber ||
-    fallbackEntity?.orderNumber ||
-    "SO-DISPATCH"
+  params.set("view", tab);
+  return backendFetch<QueuePage<any>>(
+    `/api/backend/logistics/dispatches/queue?${params}`,
+    { cacheTtlMs },
   );
 }
 
@@ -894,21 +736,6 @@ export default function DispatchOrdersPage() {
     String(user?.role || "").toUpperCase().includes("CAT 2") ||
     user?.dispatchCategory === "D2";
 
-  const isDispatch1User =
-    String(user?.email || "").toLowerCase() === "ravikant.t@himalayaerp.com" ||
-    String(user?.email || "").toLowerCase() === "ravikant.tiwari@himalayaerp.com" ||
-    String(user?.role || "").toUpperCase().includes("DISPATCH_1") ||
-    String(user?.role || "").toUpperCase().includes("DISPATCH 1") ||
-    String(user?.role || "").toUpperCase().includes("CAT 1") ||
-    user?.dispatchCategory === "D1";
-
-  const isSuperAdmin =
-    user?.role === "Super Admin" ||
-    user?.role === "SUPER_ADMIN" ||
-    user?.role === "Admin" ||
-    user?.role === "Plant Head" ||
-    String(user?.role || "").toLowerCase().includes("admin");
-
   // Strict role / URL priority:
   // If user is navigating /dispatch-2, URL is authoritative -> isDispatch2 = true.
   // Otherwise, if user has role/category Dispatch 2 -> isDispatch2 = true.
@@ -922,1114 +749,78 @@ export default function DispatchOrdersPage() {
   const basePath = isDispatch2 ? "/dispatch-2" : "/dispatch";
   const currentCategory = isDispatch2 ? "D2" : "D1";
 
-  const [activeTab, setActiveTab] = useState<"pending" | "remaining" | "history">("pending");
+  const [activeTab, setActiveTab] = useState<DispatchOrdersTab>("pending");
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedPodImage, setSelectedPodImage] = useState<string | null>(null);
   const [copiedOrder, setCopiedOrder] = useState<string | null>(null);
-  const [currentPage, setCurrentPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(10);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
 
   useEffect(() => {
-    setCurrentPage(1);
-  }, [activeTab, search, isDispatch2, pageSize]);
+    if (search.trim() === debouncedSearch) return;
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setCurrentPage(1);
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [debouncedSearch, search]);
 
-  // Backend queue endpoint already resolves dispatchCategory, customerName, salesExecutive & deliveryAddress
-  const productsMap = useMemo(() => new Map<string, any>(), []);
-  const usersMap = useMemo(() => new Map<string, string>(), []);
-
-  // Query 1: Single canonical server-computed Pending Dispatch Queue (replaces 9 parallel calls / 62.4 MB waterfall!)
   const {
-    data: pendingItems = [],
+    data: queuePage,
     isLoading,
     isRefetching,
     error,
     refetch,
-  } = useQuery<UnifiedPendingDispatchItem[]>({
-    queryKey: ["pending-dispatch-unified-items", currentCategory],
-    queryFn: async () => {
-      const extractArray = (res: any): any[] => {
-        if (!res) return [];
-        if (Array.isArray(res)) return res;
-        if (Array.isArray(res?.data)) return res.data;
-        if (Array.isArray(res?.data?.data)) return res.data.data;
-        if (Array.isArray(res?.data?.items)) return res.data.items;
-        if (Array.isArray(res?.items)) return res.items;
-        return [];
-      };
-
-      const queuePayload = await Promise.allSettled([
-        backendFetch<any>(`/api/backend/logistics/dispatches/queue?category=${currentCategory}`, { cacheTtlMs: 15000 }),
-      ]).then((r) => r[0]);
-
-      const workOrders: any[] = [];
-      const readyJobs: any[] = [];
-      const readyHistoryJobs: any[] = [];
-      const allProductionJobs: any[] = [];
-      let rawSalesOrders: any[] = [];
-      const rawFinishedGoods: any[] = [];
-      const rawQueue =
-        queuePayload.status === "fulfilled" ? extractArray(queuePayload.value) : [];
-      const rawActiveDispatches: any[] = [];
-
-      // Calculate dispatched quantities per salesOrderItemId, workOrderId, and (salesOrderId+productId)
-      const dispatchedBySalesOrderItem = new Map<string, number>();
-      const dispatchedByWorkOrder = new Map<string, number>();
-      const dispatchedBySalesOrderProduct = new Map<string, number>();
-      const ordersWithPriorDispatches = new Set<string>();
-
-      const isDispatchedStatus = (st: any) => {
-        const s = String(st || "").toUpperCase();
-        if (!s || ["CANCELLED", "VOID", "REJECTED", "DRAFT", "DISPATCH_DRAFT"].includes(s)) return false;
-        return (
-          [
-            "IN_TRANSIT", "OUT_FOR_DELIVERY", "DELIVERED", "SHIPPED", "DISPATCHED",
-            "COMPLETED", "PENDING_DISPATCH", "DISPATCH_APPROVED", "READY_FOR_PICKUP",
-            "VEHICLE_ASSIGNED", "LOADING_IN_PROGRESS", "POD_RECEIVED", "DISPATCH_CLOSED"
-          ].includes(s) || Boolean(s)
-        );
-      };
-
-      rawActiveDispatches.forEach((d: any) => {
-        if (isDispatchedStatus(d.status)) {
-          if (d.salesOrderId) {
-            ordersWithPriorDispatches.add(String(d.salesOrderId).toLowerCase());
-            ordersWithPriorDispatches.add(normalizeKey(d.salesOrderId));
-          }
-          if (d.salesOrder?.orderNumber) {
-            ordersWithPriorDispatches.add(String(d.salesOrder.orderNumber).toLowerCase());
-            ordersWithPriorDispatches.add(normalizeKey(d.salesOrder.orderNumber));
-          }
-          if (Array.isArray(d.items)) {
-            d.items.forEach((it: any) => {
-              const q = Number(it.quantity || 0);
-              if (it.salesOrderItemId) {
-                const k = String(it.salesOrderItemId).toLowerCase();
-                dispatchedBySalesOrderItem.set(k, (dispatchedBySalesOrderItem.get(k) || 0) + q);
-              }
-              if (it.workOrderId) {
-                const k = String(it.workOrderId).toLowerCase();
-                dispatchedByWorkOrder.set(k, (dispatchedByWorkOrder.get(k) || 0) + q);
-              }
-              const pId = it.productId || it.salesOrderItem?.productId;
-              if (d.salesOrderId && pId) {
-                const k = `${String(d.salesOrderId).toLowerCase()}_${String(pId).toLowerCase()}`;
-                dispatchedBySalesOrderProduct.set(k, (dispatchedBySalesOrderProduct.get(k) || 0) + q);
-              }
-              if (d.salesOrder?.orderNumber && pId) {
-                const k2 = `${normalizeKey(d.salesOrder.orderNumber)}_${String(pId).toLowerCase()}`;
-                dispatchedBySalesOrderProduct.set(k2, (dispatchedBySalesOrderProduct.get(k2) || 0) + q);
-              }
-            });
-          }
-        }
-      });
-
-
-
-      // Build index maps of sales orders for deep metadata lookup
-      const salesOrdersMap = new Map<string, any>();
-      const salesOrdersByItemId = new Map<string, any>();
-      const salesOrdersByWoId = new Map<string, any>();
-      const salesOrdersByWoNumber = new Map<string, any>();
-
-      rawSalesOrders.forEach((so: any) => {
-        if (!so) return;
-        if (so.id) salesOrdersMap.set(String(so.id).toLowerCase(), so);
-        if (so.orderNumber) {
-          salesOrdersMap.set(String(so.orderNumber).toLowerCase(), so);
-          salesOrdersMap.set(normalizeKey(so.orderNumber), so);
-        }
-        if (so.orderId) {
-          salesOrdersMap.set(String(so.orderId).toLowerCase(), so);
-          salesOrdersMap.set(normalizeKey(so.orderId), so);
-        }
-        if (so.orderNo) {
-          salesOrdersMap.set(String(so.orderNo).toLowerCase(), so);
-          salesOrdersMap.set(normalizeKey(so.orderNo), so);
-        }
-
-        const soItems = Array.isArray(so.items) ? so.items : Array.isArray(so.orderItems) ? so.orderItems : [];
-        soItems.forEach((it: any) => {
-          if (it?.id) salesOrdersByItemId.set(String(it.id).toLowerCase(), so);
-        });
-
-        const prodPlans = Array.isArray(so.productionPlans) ? so.productionPlans : [];
-        prodPlans.forEach((pp: any) => {
-          if (pp?.id) salesOrdersMap.set(String(pp.id).toLowerCase(), so);
-          const wos = Array.isArray(pp?.workOrders) ? pp.workOrders : [];
-          wos.forEach((w: any) => {
-            if (w?.id) salesOrdersByWoId.set(String(w.id).toLowerCase(), so);
-            if (w?.workOrderNumber) {
-              salesOrdersByWoNumber.set(String(w.workOrderNumber).toLowerCase(), so);
-              salesOrdersByWoNumber.set(normalizeKey(w.workOrderNumber), so);
-            }
-          });
-        });
-
-        if (Array.isArray(so.dispatches) && so.dispatches.length > 0) {
-          so.dispatches.forEach((d: any) => {
-            if (isDispatchedStatus(d.status)) {
-              if (so.id) {
-                ordersWithPriorDispatches.add(String(so.id).toLowerCase());
-                ordersWithPriorDispatches.add(normalizeKey(so.id));
-              }
-              if (so.orderNumber) {
-                ordersWithPriorDispatches.add(String(so.orderNumber).toLowerCase());
-                ordersWithPriorDispatches.add(normalizeKey(so.orderNumber));
-              }
-              if (Array.isArray(d.items)) {
-                d.items.forEach((it: any) => {
-                  const q = Number(it.quantity || 0);
-                  if (it.salesOrderItemId) {
-                    const k = String(it.salesOrderItemId).toLowerCase();
-                    dispatchedBySalesOrderItem.set(k, (dispatchedBySalesOrderItem.get(k) || 0) + q);
-                  }
-                  const pId = it.productId || it.salesOrderItem?.productId;
-                  if (so.id && pId) {
-                    const k = `${String(so.id).toLowerCase()}_${String(pId).toLowerCase()}`;
-                    dispatchedBySalesOrderProduct.set(k, (dispatchedBySalesOrderProduct.get(k) || 0) + q);
-                  }
-                  if (so.orderNumber && pId) {
-                    const k2 = `${normalizeKey(so.orderNumber)}_${String(pId).toLowerCase()}`;
-                    dispatchedBySalesOrderProduct.set(k2, (dispatchedBySalesOrderProduct.get(k2) || 0) + q);
-                  }
-                });
-              }
-            }
-          });
-        }
-      });
-
-      const resolveSalesOrderForWo = (wo: any): any => {
-        let baseSo: any = null;
-        if (wo.productionPlan?.salesOrder) baseSo = wo.productionPlan.salesOrder;
-        else if (wo.salesOrder) baseSo = wo.salesOrder;
-        else if (wo.salesOrderItem?.salesOrder) baseSo = wo.salesOrderItem.salesOrder;
-
-        const itemId = wo.salesOrderItemId || wo.salesOrderItem?.id;
-        if (!baseSo && itemId && salesOrdersByItemId.has(String(itemId).toLowerCase())) {
-          baseSo = salesOrdersByItemId.get(String(itemId).toLowerCase());
-        }
-
-        if (!baseSo && wo.id && salesOrdersByWoId.has(String(wo.id).toLowerCase())) {
-          baseSo = salesOrdersByWoId.get(String(wo.id).toLowerCase());
-        }
-
-        if (!baseSo && wo.workOrderNumber) {
-          const k1 = String(wo.workOrderNumber).toLowerCase();
-          const k2 = normalizeKey(wo.workOrderNumber);
-          if (salesOrdersByWoNumber.has(k1)) baseSo = salesOrdersByWoNumber.get(k1);
-          else if (salesOrdersByWoNumber.has(k2)) baseSo = salesOrdersByWoNumber.get(k2);
-        }
-
-        const ppId = wo.productionPlanId || wo.productionPlan?.id;
-        if (!baseSo && ppId && salesOrdersMap.has(String(ppId).toLowerCase())) {
-          baseSo = salesOrdersMap.get(String(ppId).toLowerCase());
-        }
-
-        const soKey = wo.salesOrderId || wo.salesOrderNumber || baseSo?.orderNumber || baseSo?.id;
-        if (soKey) {
-          const k1 = String(soKey).toLowerCase();
-          const k2 = normalizeKey(soKey);
-          if (salesOrdersMap.has(k1)) return salesOrdersMap.get(k1);
-          if (salesOrdersMap.has(k2)) return salesOrdersMap.get(k2);
-        }
-
-        return baseSo;
-      };
-
-      const unifiedDirectDispatches: UnifiedPendingDispatchItem[] = [];
-      rawQueue.forEach((qOrder: any) => {
-        const soKey = (qOrder.salesOrderId || qOrder.orderNo || qOrder.orderId || "").toLowerCase();
-        const matchedSo = salesOrdersMap.get(soKey) || salesOrdersMap.get(normalizeKey(qOrder.orderNo || qOrder.orderId));
-        const soStatus = String(matchedSo?.status || qOrder.status || "").toUpperCase();
-        const prodStatus = String(matchedSo?.productionStatus || qOrder.productionStatus || "").toUpperCase();
-
-        const isTrading = isDispatch2 || currentCategory === "D2" || (
-          (qOrder.items && Array.isArray(qOrder.items) && qOrder.items.length > 0)
-            ? qOrder.items.some((it: any) => isTradingProduct(it, productsMap) || it.isTrading || it.dispatchCategory === "D2")
-            : isTradingProduct(qOrder, productsMap)
-        );
-
-        // Strict Workflow Guard: If manufacturing order is in production or plant approval, NEVER show in dispatch
-        if (!isTrading && !isDispatch2) {
-          if ([
-            "SENT_TO_PLANT", "SENT_TO_PLANT_HEAD", "PLANT_PENDING",
-            "PLANT_APPROVED", "PLANT_HEAD_ACCEPTED", "PRODUCTION_PLANNED",
-            "READY_FOR_PRODUCTION", "IN_PRODUCTION", "CONFIRMED", "DRAFT"
-          ].includes(soStatus) || prodStatus === "IN_PRODUCTION") {
-            return;
-          }
-        }
-        const customerName = resolveCustomerName(qOrder, matchedSo, qOrder.customer);
-        const projectName = resolveProjectName(qOrder, matchedSo, qOrder.customer);
-        const salesPersonName = resolveSalesPersonName(qOrder, matchedSo, qOrder.customer, usersMap);
-        const deliveryAddress = formatAddress(qOrder, qOrder.customer, matchedSo) || "—";
-        const items = Array.isArray(qOrder.items) ? qOrder.items : [];
-        const soNumber = resolveSalesOrderNumber(matchedSo, qOrder);
-        const soKeyNorm = normalizeKey(soNumber || qOrder.orderNo || qOrder.orderId);
-        const soIdLower = String(qOrder.salesOrderId || matchedSo?.id || "").toLowerCase();
-        const orderHasPriorDispatches = ordersWithPriorDispatches.has(soKeyNorm) || (soIdLower ? ordersWithPriorDispatches.has(soIdLower) : false);
-
-        items.forEach((qItem: any) => {
-          const orderedQty = Number(qItem.orderedQuantity ?? qItem.approvedQuantity ?? qItem.dispatchableQuantity ?? qItem.reservedQuantity ?? 1);
-          const pIdLower = String(qItem.productId || "").toLowerCase();
-          const serverDispatched = qItem.dispatchedQuantity !== undefined ? Number(qItem.dispatchedQuantity || 0) : null;
-          const fromActiveDispatches = serverDispatched !== null
-            ? serverDispatched
-            : (qItem.salesOrderItemId ? dispatchedBySalesOrderItem.get(String(qItem.salesOrderItemId).toLowerCase()) : 0) ||
-              (soIdLower && pIdLower ? dispatchedBySalesOrderProduct.get(`${soIdLower}_${pIdLower}`) : 0) ||
-              (soKeyNorm && pIdLower ? dispatchedBySalesOrderProduct.get(`${soKeyNorm}_${pIdLower}`) : 0) ||
-              0;
-
-          const remaining = qItem.remainingQuantity !== undefined
-            ? Math.max(0, Number(qItem.remainingQuantity))
-            : Math.max(0, orderedQty - fromActiveDispatches);
-          if (remaining <= 0 && fromActiveDispatches > 0) return;
-
-          unifiedDirectDispatches.push({
-            id: `alloc-${qItem.allocationId || qItem.id || Math.random()}`,
-            itemType: (qItem.workOrderId || qOrder.workOrderId) ? "WORK_ORDER" : "TRADING_SALES_ORDER",
-            orderNumber: soNumber,
-            orderDate: qOrder.orderDate || undefined,
-            customerName,
-            salesPersonName,
-            projectName,
-            deliveryAddress,
-            productName: qItem.productName || "Direct Dispatch Item",
-            productSku: qItem.productCode || qItem.sku,
-            approvedQuantity: remaining,
-            orderedQuantity: orderedQty,
-            dispatchedQuantity: fromActiveDispatches,
-            remainingQuantity: remaining,
-            isPartiallyDispatched: fromActiveDispatches > 0 && remaining > 0,
-            salesOrderId: qOrder.salesOrderId || matchedSo?.id,
-            salesOrderItemId: qItem.salesOrderItemId,
-            workOrderId: qItem.workOrderId || qOrder.workOrderId,
-            workOrderNumber: qItem.workOrderNumber || qOrder.workOrderNumber,
-            productionPlanNumber: qItem.productionPlanNumber || qOrder.productionPlanNumber,
-            productId: qItem.productId,
-            dispatchCategory: (isDispatch2 || currentCategory === "D2" || isTradingProduct(qItem, productsMap) ? "D2" : null) ||
-              qItem.dispatchCategory ||
-              qItem.dispatch_category ||
-              qItem.product?.dispatchCategory ||
-              qItem.product?.dispatch_category ||
-              productsMap.get(qItem.productId || "")?.dispatchCategory ||
-              productsMap.get(qItem.productId || "")?.dispatch_category ||
-              (isTradingProduct(qItem, productsMap) ? "D2" : "D1"),
-          });
-        });
-      });
-
-      const unifiedFinishedGoods: UnifiedPendingDispatchItem[] = [];
-      rawFinishedGoods.forEach((fg) => {
-        const s = String(fg.status || "").toUpperCase();
-        const qtyVal = fg.availableQuantity ?? fg.quantity ?? 0;
-        const qty = typeof qtyVal === "number" ? qtyVal : parseFloat(String(qtyVal)) || 0;
-
-        if (qty <= 0) return;
-        if (s === "DISPATCHED" || s === "DELIVERED" || s === "SHIPPED") return;
-        if (!["AVAILABLE", "READY_FOR_DISPATCH", "QC_APPROVED", "PASSED", "STAGED", "IN_STAGING", "PENDING_HANDOFF"].includes(s)) return;
-
-        const wo = fg.workOrder;
-        const salesOrder = resolveSalesOrderForWo(wo || fg);
-        const customer = salesOrder?.customer || fg.customer || wo?.customer;
-        const address = formatAddress(salesOrder, customer, fg, wo);
-        const customerName = resolveCustomerName(salesOrder, fg, customer, wo);
-        const projectName = resolveProjectName(salesOrder, fg, customer, wo);
-        const salesPersonName = resolveSalesPersonName(salesOrder, fg, wo, customer, usersMap);
-
-        const soNumber = resolveSalesOrderNumber(salesOrder, fg);
-        const soKeyNorm = normalizeKey(soNumber || fg.jobNo);
-        const soIdLower = String(salesOrder?.id || fg.salesOrderId || "").toLowerCase();
-        const pIdLower = String(fg.productId || wo?.salesOrderItem?.productId || "").toLowerCase();
-
-        const fromActiveDispatches =
-          (fg.workOrderId ? dispatchedByWorkOrder.get(String(fg.workOrderId).toLowerCase()) : 0) ||
-          (fg.salesOrderItemId ? dispatchedBySalesOrderItem.get(String(fg.salesOrderItemId).toLowerCase()) : 0) ||
-          (soIdLower && pIdLower ? dispatchedBySalesOrderProduct.get(`${soIdLower}_${pIdLower}`) : 0) ||
-          (soKeyNorm && pIdLower ? dispatchedBySalesOrderProduct.get(`${soKeyNorm}_${pIdLower}`) : 0) ||
-          0;
-
-        const remaining = Math.max(0, qty - fromActiveDispatches);
-        if (remaining <= 0 && fromActiveDispatches > 0) return;
-
-        const orderHasPriorDispatches = ordersWithPriorDispatches.has(soKeyNorm) || (soIdLower ? ordersWithPriorDispatches.has(soIdLower) : false);
-
-        unifiedFinishedGoods.push({
-          id: `fg-${fg.id || fg.workOrderId}`,
-          itemType: "WORK_ORDER",
-          orderNumber: soNumber,
-          customerName,
-          salesPersonName,
-          projectName,
-          deliveryAddress: address || "—",
-          productName: fg.productName || "Finished Product",
-          approvedQuantity: remaining,
-          orderedQuantity: qty,
-          dispatchedQuantity: fromActiveDispatches,
-          remainingQuantity: remaining,
-          isPartiallyDispatched: fromActiveDispatches > 0 && remaining > 0,
-          workOrderId: fg.workOrderId || fg.id,
-          salesOrderId: salesOrder?.id || fg.salesOrderId,
-          salesOrderItemId: fg.salesOrderItemId || wo?.salesOrderItemId || fg.workOrder?.salesOrderItemId || fg.workOrder?.salesOrderItem?.id || undefined,
-          workOrderNumber: fg.jobNo || wo?.workOrderNumber,
-          productionPlanNumber: wo?.productionPlan?.planNumber || fg.productionPlanNumber,
-          productId: fg.productId || wo?.salesOrderItem?.productId || fg.workOrder?.salesOrderItem?.productId,
-          dispatchCategory:
-            (isTradingProduct(fg.product || fg, productsMap) ? "D2" : null) ||
-            fg.dispatchCategory ||
-            fg.dispatch_category ||
-            fg.product?.dispatchCategory ||
-            fg.product?.dispatch_category ||
-            wo?.salesOrderItem?.product?.dispatchCategory ||
-            wo?.salesOrderItem?.product?.dispatch_category ||
-            productsMap.get(fg.productId || "")?.dispatchCategory ||
-            productsMap.get(fg.productId || "")?.dispatch_category ||
-            "D1",
-        });
-      });
-
-      const unifiedWorkOrders: UnifiedPendingDispatchItem[] = [];
-      allProductionJobs.forEach((wo) => {
-        if (!wo || !wo.id) return;
-        const prodStatus = String(wo.productionStatus || "").toUpperCase();
-        const woStatus = String(wo.status || "").toUpperCase();
-        if (
-          Boolean(wo.dispatchedAt) ||
-          prodStatus === "DELIVERED" ||
-          prodStatus === "SHIPPED" ||
-          woStatus === "DELIVERED" ||
-          woStatus === "SHIPPED" ||
-          woStatus === "CLOSED" ||
-          woStatus === "CANCELLED"
-        ) {
-          return;
-        }
-
-        const salesOrder = resolveSalesOrderForWo(wo);
-        const customer = salesOrder?.customer || wo.customer;
-        const address = formatAddress(salesOrder, customer, wo);
-        const item = wo.salesOrderItem;
-
-        const totalOrdered = Number(item?.orderedQuantity || wo.quantity || 1);
-        const fromDispatchItems = item?.dispatchItems?.reduce((sum: number, d: any) => sum + Number(d.quantity || 0), 0) || 0;
-
-        const soNumber = resolveSalesOrderNumber(salesOrder, wo);
-        const soKeyNorm = normalizeKey(soNumber);
-        const soIdLower = String(salesOrder?.id || wo.salesOrderId || "").toLowerCase();
-        const pIdLower = String(wo.salesOrderItem?.productId || wo.productId || "").toLowerCase();
-
-        const fromActiveDispatches =
-          (wo.id ? dispatchedByWorkOrder.get(String(wo.id).toLowerCase()) : 0) ||
-          (wo.salesOrderItemId ? dispatchedBySalesOrderItem.get(String(wo.salesOrderItemId).toLowerCase()) : 0) ||
-          (item?.id ? dispatchedBySalesOrderItem.get(String(item.id).toLowerCase()) : 0) ||
-          (soIdLower && pIdLower ? dispatchedBySalesOrderProduct.get(`${soIdLower}_${pIdLower}`) : 0) ||
-          (soKeyNorm && pIdLower ? dispatchedBySalesOrderProduct.get(`${soKeyNorm}_${pIdLower}`) : 0) ||
-          0;
-        const alreadyDispatched = Math.max(fromDispatchItems, fromActiveDispatches);
-        const remaining = Math.max(0, totalOrdered - alreadyDispatched);
-
-        // If this work order is fully dispatched, do NOT include in pending list!
-        if (remaining <= 0 && alreadyDispatched > 0) return;
-
-        const prodName =
-          wo.salesOrderItem?.productNameSnapshot ||
-          wo.salesOrderItem?.product?.name ||
-          wo.productName ||
-          wo.product ||
-          "Finished Manufacturing Product";
-
-        const customerName = resolveCustomerName(salesOrder, customer, wo);
-        const projectName = resolveProjectName(salesOrder, customer, wo);
-        const salesPersonName = resolveSalesPersonName(salesOrder, wo, customer, usersMap);
-
-        const isPartiallyDispatched = alreadyDispatched > 0 && remaining > 0;
-
-        unifiedWorkOrders.push({
-          id: `wo-${wo.id}`,
-          itemType: "WORK_ORDER",
-          orderNumber: soNumber,
-          customerName,
-          salesPersonName,
-          projectName,
-          deliveryAddress: address || "—",
-          productName: prodName,
-          productSku: wo.salesOrderItem?.product?.sku || wo.productCode,
-          approvedQuantity: remaining,
-          orderedQuantity: totalOrdered,
-          dispatchedQuantity: alreadyDispatched,
-          remainingQuantity: remaining,
-          isPartiallyDispatched,
-          workOrderId: wo.id,
-          salesOrderId: salesOrder?.id || wo.salesOrderId,
-          salesOrderItemId: item?.id || wo.salesOrderItemId || wo.salesOrderItem?.id || undefined,
-          workOrderNumber: wo.workOrderNumber,
-          productionPlanNumber: wo.productionPlan?.planNumber || wo.planNumber,
-          productId: wo.salesOrderItem?.productId || wo.productId,
-          dispatchCategory: isTradingProduct(wo.salesOrderItem || wo, productsMap)
-            ? "D2"
-            : (wo.salesOrderItem?.product?.dispatchCategory ||
-               wo.salesOrderItem?.product?.dispatch_category ||
-               productsMap.get(wo.salesOrderItem?.productId || "")?.dispatchCategory ||
-               productsMap.get(wo.salesOrderItem?.productId || "")?.dispatch_category ||
-               "D1"),
-        });
-      });
-
-      const unifiedSalesOrders: UnifiedPendingDispatchItem[] = [];
-      rawSalesOrders.forEach((so: any) => {
-        const orderNo = String(so.orderNumber || so.orderId || so.orderNo || "");
-        if (orderNo.includes("SO-TEST-")) return;
-
-        const soStatus = String(so.status || so.workflowState?.code || "").toUpperCase();
-
-        // 1. Skip completed, invalid, draft, or cancelled orders
-        if (["COMPLETED", "CANCELLED", "LOST", "DRAFT", "PENDING_APPROVAL", "REJECTED"].includes(soStatus)) {
-          return;
-        }
-
-        const customerName = resolveCustomerName(so, so.customer);
-        const projectName = resolveProjectName(so, so.customer);
-        const salesPersonName = resolveSalesPersonName(so, so.customer, usersMap);
-        const address = formatAddress(so, so.customer);
-
-        const items = Array.isArray(so.items) ? so.items : Array.isArray(so.orderItems) ? so.orderItems : [];
-        if (items.length > 0) {
-          items.forEach((item: any, idx: number) => {
-            const isTrading = isTradingProduct(item, productsMap);
-
-            // 2. Strict Workflow Check:
-            // Manufacturing products (D1): MUST follow Sales -> Plant Head -> Production -> QC -> Dispatch 1.
-            // If the sales order is still in Plant Head review or Production, DO NOT show directly in Dispatch 1.
-            // It must only arrive in Dispatch 1 via QC_APPROVED Work Orders or Finished Goods!
-            if (!isTrading) {
-              const soProdStatus = String(so.productionStatus || "").toUpperCase();
-              if (
-                !["READY_FOR_DISPATCH", "DISPATCHED_PARTIAL"].includes(soStatus) ||
-                [
-                  "SENT_TO_PLANT", "SENT_TO_PLANT_HEAD", "PLANT_PENDING",
-                  "PLANT_APPROVED", "PLANT_HEAD_ACCEPTED", "PRODUCTION_PLANNED",
-                  "READY_FOR_PRODUCTION", "IN_PRODUCTION", "CONFIRMED", "DRAFT"
-                ].includes(soStatus) ||
-                soProdStatus === "IN_PRODUCTION"
-              ) {
-                return;
-              }
-            } else {
-              // Trading products (D2): DIRECT Sales -> Dispatch 2!
-              // All confirmed/active sales orders route trading items directly to Dispatch 2
-              if (["COMPLETED", "DRAFT", "CANCELLED", "LOST", "REJECTED", "PENDING_APPROVAL"].includes(soStatus)) {
-                return;
-              }
-            }
-
-            const totalOrdered = Number(item.orderedQuantity || item.quantity || 1);
-            const fromDispatchItems = Array.isArray(item.dispatchItems)
-              ? item.dispatchItems.reduce((sum: number, d: any) => sum + Number(d.quantity || 0), 0)
-              : 0;
-            const fromActiveDispatches =
-              (item.id ? dispatchedBySalesOrderItem.get(String(item.id).toLowerCase()) : 0) ||
-              (so.id && item.productId
-                ? dispatchedBySalesOrderProduct.get(`${String(so.id).toLowerCase()}_${String(item.productId).toLowerCase()}`)
-                : 0) ||
-              (orderNo && item.productId
-                ? dispatchedBySalesOrderProduct.get(`${normalizeKey(orderNo)}_${String(item.productId).toLowerCase()}`)
-                : 0) ||
-              0;
-            const alreadyDispatched = Math.max(fromDispatchItems, fromActiveDispatches);
-            const remaining = Math.max(0, totalOrdered - alreadyDispatched);
-
-            const soKeyNorm = normalizeKey(orderNo);
-            const soIdLower = String(so.id || "").toLowerCase();
-            const isPartiallyDispatched = alreadyDispatched > 0 && remaining > 0;
-
-            if (remaining <= 0 && alreadyDispatched > 0) return;
-
-            unifiedSalesOrders.push({
-              id: `so-${so.id}-${idx}`,
-              itemType: isTrading ? "TRADING_SALES_ORDER" : "WORK_ORDER",
-              orderNumber: orderNo || "N/A",
-              customerName,
-              salesPersonName,
-              projectName,
-              deliveryAddress: address,
-              productName: item.productNameSnapshot || item.productName || item.name || "Product Cargo",
-              productSku: item.product?.sku || item.sku,
-              approvedQuantity: remaining,
-              orderedQuantity: totalOrdered,
-              dispatchedQuantity: alreadyDispatched,
-              remainingQuantity: remaining,
-              isPartiallyDispatched,
-              salesOrderId: so.id,
-              salesOrderItemId: item.id,
-              productId: item.productId,
-              dispatchCategory: isTrading
-                ? "D2"
-                : (item.product?.dispatchCategory ||
-                   item.product?.dispatch_category ||
-                   productsMap.get(item.productId || "")?.dispatchCategory ||
-                   productsMap.get(item.productId || "")?.dispatch_category ||
-                   "D1"),
-            });
-          });
-        }
-      });
-
-      const isSamePendingItem = (a: UnifiedPendingDispatchItem, b: UnifiedPendingDispatchItem): boolean => {
-        if (!a || !b) return false;
-        if (a.id === b.id) return true;
-        if (a.workOrderId && b.workOrderId) {
-          return a.workOrderId === b.workOrderId;
-        }
-        if (a.salesOrderItemId && b.salesOrderItemId) {
-          return a.salesOrderItemId === b.salesOrderItemId;
-        }
-        if (a.salesOrderId && b.salesOrderId && a.salesOrderId === b.salesOrderId) {
-          if (a.productId && b.productId && a.productId === b.productId) return true;
-          const pA = String(a.productName || "").trim().toLowerCase();
-          const pB = String(b.productName || "").trim().toLowerCase();
-          if (pA && pB && pA === pB) return true;
-        }
-        const oA = normalizeKey(a.orderNumber);
-        const oB = normalizeKey(b.orderNumber);
-        if (oA && oB && oA === oB && oA !== "NA" && oA !== "SODISPATCH") {
-          if (a.productId && b.productId && a.productId === b.productId) return true;
-          const pA = String(a.productName || "").trim().toLowerCase();
-          const pB = String(b.productName || "").trim().toLowerCase();
-          if (pA && pB && pA === pB) return true;
-        }
-        return false;
-      };
-
-      const mergePendingItem = (existing: UnifiedPendingDispatchItem, incoming: UnifiedPendingDispatchItem): UnifiedPendingDispatchItem => {
-        const hasSpecificAddress = (addr?: string) =>
-          addr && addr !== "N/A" && addr !== "Factory Staging Area" && addr !== "—" && addr.trim().length > 3;
-
-        const deliveryAddress = hasSpecificAddress(incoming.deliveryAddress)
-          ? incoming.deliveryAddress
-          : hasSpecificAddress(existing.deliveryAddress)
-          ? existing.deliveryAddress
-          : incoming.deliveryAddress || existing.deliveryAddress;
-
-        const isGenericCust = (name?: string) => {
-          if (!name) return true;
-          const u = String(name).trim().toUpperCase();
-          return (
-            u === "SHYAM SOHAM REALTY" ||
-            u === "CONSIGNEE CLIENT" ||
-            u === "CLIENT ORDER" ||
-            u.startsWith("CLIENT ORDER (") ||
-            u === "TEST COMPANY CUSTOMER" ||
-            u === "UNKNOWN CUSTOMER" ||
-            u === "TRADING CUSTOMER" ||
-            u.startsWith("TRADING CUSTOMER") ||
-            u === "TRADING CLIENT" ||
-            u === "CUSTOMER" ||
-            u === "FINISHED PRODUCT"
-          );
-        };
-
-        const customerName = (isValidCustomerName(incoming.customerName) && !isGenericCust(incoming.customerName))
-          ? incoming.customerName
-          : (isValidCustomerName(existing.customerName) && !isGenericCust(existing.customerName))
-          ? existing.customerName
-          : isValidCustomerName(incoming.customerName)
-          ? incoming.customerName
-          : isValidCustomerName(existing.customerName)
-          ? existing.customerName
-          : (incoming.orderNumber ? `Client Order (${incoming.orderNumber})` : "Client Order");
-
-        const salesPersonName = isValidSalesPersonName(incoming.salesPersonName)
-          ? incoming.salesPersonName
-          : isValidSalesPersonName(existing.salesPersonName)
-          ? existing.salesPersonName
-          : incoming.salesPersonName || existing.salesPersonName || "Sales Executive";
-
-        const projectName = (incoming.projectName && incoming.projectName.trim().length > 1)
-          ? incoming.projectName
-          : existing.projectName || "";
-
-        const resolvedCategory = (
-          isTradingProduct(incoming, productsMap) ||
-          isTradingProduct(existing, productsMap) ||
-          incoming.dispatchCategory === 'D2' ||
-          existing.dispatchCategory === 'D2'
-        ) ? 'D2' : (incoming.dispatchCategory || existing.dispatchCategory || 'D1');
-
-        const resolvedOrderNumber = isRealSoNumber(incoming.orderNumber)
-          ? incoming.orderNumber
-          : isRealSoNumber(existing.orderNumber)
-          ? existing.orderNumber
-          : incoming.orderNumber || existing.orderNumber;
-
-        return {
-          ...existing,
-          ...incoming,
-          orderNumber: resolvedOrderNumber,
-          deliveryAddress,
-          customerName,
-          salesPersonName,
-          projectName,
-          salesOrderId: incoming.salesOrderId || existing.salesOrderId,
-          salesOrderItemId: incoming.salesOrderItemId || existing.salesOrderItemId,
-          workOrderId: incoming.workOrderId || existing.workOrderId,
-          workOrderNumber: incoming.workOrderNumber || existing.workOrderNumber,
-          productionPlanNumber: incoming.productionPlanNumber || existing.productionPlanNumber,
-          productId: incoming.productId || existing.productId,
-          productName: incoming.productName || existing.productName,
-          productSku: incoming.productSku || existing.productSku,
-          dispatchCategory: resolvedCategory,
-          approvedQuantity: incoming.approvedQuantity !== undefined ? incoming.approvedQuantity : existing.approvedQuantity,
-          orderedQuantity: incoming.orderedQuantity !== undefined ? incoming.orderedQuantity : existing.orderedQuantity,
-          dispatchedQuantity: Math.max(incoming.dispatchedQuantity || 0, existing.dispatchedQuantity || 0),
-          remainingQuantity: incoming.remainingQuantity !== undefined ? incoming.remainingQuantity : existing.remainingQuantity,
-          isPartiallyDispatched: incoming.isPartiallyDispatched || existing.isPartiallyDispatched,
-        };
-      };
-
-      const combined: UnifiedPendingDispatchItem[] = [];
-      const idIdxMap = new Map<string, number>();
-      const woIdxMap = new Map<string, number>();
-      const soItemIdxMap = new Map<string, number>();
-      const soProdIdxMap = new Map<string, number>();
-      const soProdNameIdxMap = new Map<string, number>();
-      const orderProdIdxMap = new Map<string, number>();
-      const orderProdNameIdxMap = new Map<string, number>();
-
-      const registerItem = (idx: number, item: UnifiedPendingDispatchItem) => {
-        if (item.id) idIdxMap.set(String(item.id).toLowerCase(), idx);
-        if (item.workOrderId) woIdxMap.set(String(item.workOrderId).toLowerCase(), idx);
-        if (item.salesOrderItemId) soItemIdxMap.set(String(item.salesOrderItemId).toLowerCase(), idx);
-        if (item.salesOrderId && item.productId) {
-          soProdIdxMap.set(`${String(item.salesOrderId).toLowerCase()}_${String(item.productId).toLowerCase()}`, idx);
-        }
-        if (item.salesOrderId && item.productName) {
-          soProdNameIdxMap.set(`${String(item.salesOrderId).toLowerCase()}_${String(item.productName).trim().toLowerCase()}`, idx);
-        }
-        const oNorm = normalizeKey(item.orderNumber);
-        if (oNorm && oNorm !== "NA" && oNorm !== "SODISPATCH") {
-          if (item.productId) orderProdIdxMap.set(`${oNorm}_${String(item.productId).toLowerCase()}`, idx);
-          if (item.productName) orderProdNameIdxMap.set(`${oNorm}_${String(item.productName).trim().toLowerCase()}`, idx);
-        }
-      };
-
-      const findExistingIndex = (item: UnifiedPendingDispatchItem): number => {
-        if (!item) return -1;
-        if (item.id && idIdxMap.has(String(item.id).toLowerCase())) {
-          return idIdxMap.get(String(item.id).toLowerCase())!;
-        }
-        if (item.workOrderId && woIdxMap.has(String(item.workOrderId).toLowerCase())) {
-          return woIdxMap.get(String(item.workOrderId).toLowerCase())!;
-        }
-        if (item.salesOrderItemId && soItemIdxMap.has(String(item.salesOrderItemId).toLowerCase())) {
-          return soItemIdxMap.get(String(item.salesOrderItemId).toLowerCase())!;
-        }
-        if (item.salesOrderId && item.productId) {
-          const k = `${String(item.salesOrderId).toLowerCase()}_${String(item.productId).toLowerCase()}`;
-          if (soProdIdxMap.has(k)) return soProdIdxMap.get(k)!;
-        }
-        if (item.salesOrderId && item.productName) {
-          const k = `${String(item.salesOrderId).toLowerCase()}_${String(item.productName).trim().toLowerCase()}`;
-          if (soProdNameIdxMap.has(k)) return soProdNameIdxMap.get(k)!;
-        }
-        const oNorm = normalizeKey(item.orderNumber);
-        if (oNorm && oNorm !== "NA" && oNorm !== "SODISPATCH") {
-          if (item.productId) {
-            const k = `${oNorm}_${String(item.productId).toLowerCase()}`;
-            if (orderProdIdxMap.has(k)) return orderProdIdxMap.get(k)!;
-          }
-          if (item.productName) {
-            const k = `${oNorm}_${String(item.productName).trim().toLowerCase()}`;
-            if (orderProdNameIdxMap.has(k)) return orderProdNameIdxMap.get(k)!;
-          }
-        }
-        return combined.findIndex((c) => isSamePendingItem(c, item));
-      };
-
-      const addOrMerge = (item: UnifiedPendingDispatchItem) => {
-        const existingIdx = findExistingIndex(item);
-        if (existingIdx >= 0 && existingIdx < combined.length) {
-          const merged = mergePendingItem(combined[existingIdx], item);
-          combined[existingIdx] = merged;
-          registerItem(existingIdx, merged);
-        } else {
-          const newIdx = combined.length;
-          combined.push(item);
-          registerItem(newIdx, item);
-        }
-      };
-
-      unifiedWorkOrders.forEach(addOrMerge);
-      unifiedFinishedGoods.forEach(addOrMerge);
-      unifiedDirectDispatches.forEach(addOrMerge);
-      unifiedSalesOrders.forEach(addOrMerge);
-
-      return combined.filter((item) => {
-        const rem = Number(item.remainingQuantity ?? item.approvedQuantity ?? 0);
-        const dispatched = Number(item.dispatchedQuantity || 0);
-        if (rem <= 0 && dispatched > 0) return false;
-        return rem > 0;
-      });
-    },
+  } = useQuery({
+    queryKey: ["pending-dispatch-unified-items", currentCategory, activeTab, currentPage, pageSize, debouncedSearch],
+    queryFn: () => fetchDispatchOrdersPage(currentCategory, activeTab, currentPage, pageSize, debouncedSearch, 15000),
+    enabled: activeTab !== "history",
     staleTime: 15000,
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
   });
-
-  // Query 2: History dispatches for inline history tab — ONLY fetched when activeTab === "history"
-  const { data: historyDispatches = [], isLoading: isHistoryLoading, refetch: refetchHistory } = useQuery<HistoryDispatch[]>({
-    queryKey: ["delivery-history-dispatches", currentCategory],
-    queryFn: async () => {
-      const payload = await backendFetch<any>(
-        `/api/backend/logistics/dispatches?status=DELIVERED&category=${currentCategory}&page=1&limit=50`,
-        { cacheTtlMs: 30000 }
-      );
-      if (Array.isArray(payload)) return payload;
-      if (Array.isArray(payload?.data)) return payload.data;
-      return [];
-    },
+  const {
+    data: historyPage,
+    isLoading: isHistoryLoading,
+    isRefetching: isHistoryRefetching,
+    error: historyError,
+    refetch: refetchHistory,
+  } = useQuery({
+    queryKey: ["delivery-history-dispatches", currentCategory, "orders", currentPage, pageSize, debouncedSearch],
+    queryFn: () => fetchDispatchOrdersPage(currentCategory, "history", currentPage, pageSize, debouncedSearch, 30000),
     enabled: activeTab === "history",
     staleTime: 30000,
-    refetchInterval: false,
     refetchOnWindowFocus: false,
   });
 
-  // Strict Filter for Pending items based on current portal (D1 vs D2)
-  const filteredPendingItems = useMemo(() => {
-    return pendingItems.filter((item) => {
-      const productCat = String(item.dispatchCategory || (isTradingProduct(item, productsMap) ? "D2" : "D1")).trim().toUpperCase();
+  const activePage = activeTab === "history" ? historyPage : queuePage;
+  const pagination = activePage?.pagination;
+  useEffect(() => {
+    if (pagination && currentPage > pagination.totalPages) {
+      setCurrentPage(pagination.totalPages);
+    }
+  }, [currentPage, pagination]);
 
-      let matchCategory = false;
-      if (currentCategory === "D2") {
-        matchCategory = isDispatch2 || productCat === "D2" || productCat === "DISPATCH 2" || productCat === "DISPATCH_2" || productCat === "CATEGORY 2" || productCat === "CAT 2" || isTradingProduct(item, productsMap);
-      } else {
-        matchCategory = productCat === "D1" || productCat === "DISPATCH 1" || productCat === "DISPATCH_1" || productCat === "CATEGORY 1" || productCat === "CAT 1";
-      }
+  const selectTab = (tab: DispatchOrdersTab) => {
+    if (tab === activeTab) return;
+    setCurrentPage(1);
+    setActiveTab(tab);
+  };
+  const pageOrders = useMemo(() => (queuePage?.data ?? []).map(mapQueueOrder), [queuePage]);
+  const pageHistory: HistoryDispatch[] = historyPage?.data ?? [];
+  const totalPendingOrdersCount = queuePage?.summary?.totalPendingOrders ?? "—";
+  const totalRemainingOrdersCount = queuePage?.summary?.totalPartialOrders ?? "—";
+  const totalHistoryCount = historyPage?.pagination.total;
+  const activeTotal = pagination?.total ?? 0;
 
-      if (!matchCategory) return false;
-
-      if (!search.trim()) return true;
-      const searchTrim = search.trim();
-      const lower = searchTrim.toLowerCase();
-      const searchDigits = searchTrim.replace(/\D/g, "");
-      const slashParts = searchTrim.split("/").map((p) => p.trim().toLowerCase()).filter(Boolean);
-      const lastPart = slashParts.length > 0 ? slashParts[slashParts.length - 1] : "";
-
-      const matchesText = (val?: string | null) => {
-        if (!val) return false;
-        const vLower = val.toLowerCase();
-        if (vLower.includes(lower)) return true;
-        if (lastPart && lastPart.length >= 2 && vLower.includes(lastPart)) return true;
-        if (searchDigits && searchDigits.length >= 3 && val.replace(/\D/g, "").includes(searchDigits)) return true;
-        return false;
-      };
-
-      return (
-        matchesText(item.orderNumber) ||
-        matchesText(item.workOrderNumber) ||
-        matchesText(item.productionPlanNumber) ||
-        matchesSmartSearch(
-          [
-            item.productName,
-            item.customerName,
-            item.salesPersonName,
-            item.projectName,
-            item.deliveryAddress,
-            item.orderNumber,
-            item.workOrderNumber,
-          ],
-          search,
-        )
-      );
-    });
-  }, [pendingItems, currentCategory, productsMap, search]);
-
-  // Group pending and remaining items order-wise
-  const allGroupedOrders = useMemo(() => {
-    const map = new Map<string, PendingOrderGroup>();
-
-    filteredPendingItems.forEach((item) => {
-      const remQty = typeof item.remainingQuantity === "number" ? item.remainingQuantity : (typeof item.approvedQuantity === "number" ? item.approvedQuantity : 1);
-      const dispatchedNum = item.dispatchedQuantity ?? 0;
-      if (remQty <= 0 && dispatchedNum > 0) return;
-
-      // Group key: Unify by salesOrderId UUID if present, or by normalized HCPPL/Sales Order number!
-      let key = "";
-      if (item.salesOrderId && !item.salesOrderId.includes("/") && item.salesOrderId.length > 8) {
-        key = `SO_ID_${String(item.salesOrderId).toLowerCase().trim()}`;
-      } else {
-        const norm = normalizeKey(item.orderNumber);
-        if (norm && norm !== "NA" && norm !== "SODISPATCH" && norm !== "WOFG") {
-          key = `SO_NUM_${norm}`;
-        } else {
-          key = item.workOrderNumber ? `WO_${item.workOrderNumber}` : `ITEM_${item.id}`;
-        }
-      }
-
-      const existing = map.get(key);
-      const ordNum = Number(item.orderedQuantity ?? (remQty + dispatchedNum));
-      const dispNum = Number(dispatchedNum);
-      const remainingNum = Number(remQty);
-
-      if (existing) {
-        // Upgrade orderNumber if incoming is HCPPL / real SO number and existing is not
-        if (!isRealSoNumber(existing.orderNumber) && isRealSoNumber(item.orderNumber)) {
-          existing.orderNumber = item.orderNumber;
-        }
-        if (!existing.salesOrderId && item.salesOrderId) existing.salesOrderId = item.salesOrderId;
-
-        const isGenericCust = (name?: string) => {
-          if (!name) return true;
-          const u = String(name).trim().toUpperCase();
-          return (
-            u === "SHYAM SOHAM REALTY" ||
-            u === "CONSIGNEE CLIENT" ||
-            u === "CLIENT ORDER" ||
-            u.startsWith("CLIENT ORDER (") ||
-            u === "TEST COMPANY CUSTOMER" ||
-            u === "UNKNOWN CUSTOMER" ||
-            u === "TRADING CUSTOMER" ||
-            u.startsWith("TRADING CUSTOMER") ||
-            u === "TRADING CLIENT" ||
-            u === "CUSTOMER" ||
-            u === "FINISHED PRODUCT"
-          );
-        };
-
-        if (isValidCustomerName(item.customerName)) {
-          if (!isValidCustomerName(existing.customerName) || isGenericCust(existing.customerName)) {
-            existing.customerName = item.customerName;
-          } else if (item.itemType === "TRADING_SALES_ORDER" && !isGenericCust(item.customerName)) {
-            existing.customerName = item.customerName;
-          }
-        }
-
-        if ((!existing.salesPersonName || !isValidSalesPersonName(existing.salesPersonName)) && isValidSalesPersonName(item.salesPersonName)) {
-          existing.salesPersonName = item.salesPersonName;
-        }
-
-        if ((!existing.projectName || isProjectRedundant(existing.projectName, existing.customerName)) && item.projectName && !isProjectRedundant(item.projectName, item.customerName)) {
-          existing.projectName = item.projectName;
-        }
-
-        const hasSpecificAddress = (addr?: string) =>
-          addr && addr !== "N/A" && addr !== "Factory Staging Area" && addr !== "—" && addr.trim().length > 3 && !addr.includes("SCIENCE CITY ROAD");
-
-        if (hasSpecificAddress(item.deliveryAddress)) {
-          if (!hasSpecificAddress(existing.deliveryAddress) || isGenericCust(existing.customerName)) {
-            existing.deliveryAddress = item.deliveryAddress;
-          }
-        }
-
-        // Deduplicate items inside group: if an item with this workOrderId or salesOrderItemId or id is already in the group, merge them!
-        const existingItemIdx = existing.items.findIndex(
-          (it) =>
-            (it.id && it.id === item.id) ||
-            (it.workOrderId && item.workOrderId && it.workOrderId === item.workOrderId) ||
-            (it.salesOrderItemId && item.salesOrderItemId && it.salesOrderItemId === item.salesOrderItemId)
-        );
-
-        if (existingItemIdx >= 0) {
-          const prev = existing.items[existingItemIdx];
-          const newOrdered = Math.max(ordNum, Number(prev.orderedQuantity || 0));
-          const newDispatched = Math.max(dispNum, Number(prev.dispatchedQuantity || 0));
-          const newRem = Math.max(0, item.remainingQuantity !== undefined ? item.remainingQuantity : (newOrdered - newDispatched));
-
-          existing.items[existingItemIdx] = {
-            ...prev,
-            ...item,
-            orderNumber: isRealSoNumber(item.orderNumber) ? item.orderNumber : prev.orderNumber,
-            approvedQuantity: newRem,
-            remainingQuantity: newRem,
-            orderedQuantity: newOrdered,
-            dispatchedQuantity: newDispatched,
-            isPartiallyDispatched: newDispatched > 0 && newRem > 0,
-          };
-        } else {
-          existing.items.push({
-            ...item,
-            approvedQuantity: remainingNum,
-            remainingQuantity: remainingNum,
-            orderedQuantity: ordNum,
-            dispatchedQuantity: dispNum,
-            isPartiallyDispatched: dispNum > 0 && remainingNum > 0,
-          });
-        }
-
-        // Accurately compute group totals from items
-        existing.totalOrderedQty = existing.items.reduce((sum, it) => sum + Number(it.orderedQuantity ?? it.approvedQuantity ?? 0), 0);
-        existing.totalDispatchedQty = existing.items.reduce((sum, it) => sum + Number(it.dispatchedQuantity || 0), 0);
-        existing.totalQty = existing.items.reduce((sum, it) => sum + Number(it.remainingQuantity ?? it.approvedQuantity ?? 0), 0);
-        existing.isPartiallyDispatched = existing.totalDispatchedQty > 0 && existing.totalQty > 0;
-      } else {
-        const isGenericCust = (name?: string) => {
-          if (!name) return true;
-          const u = String(name).trim().toUpperCase();
-          return (
-            u === "SHYAM SOHAM REALTY" ||
-            u === "CONSIGNEE CLIENT" ||
-            u === "CLIENT ORDER" ||
-            u.startsWith("CLIENT ORDER (") ||
-            u === "TEST COMPANY CUSTOMER" ||
-            u === "UNKNOWN CUSTOMER" ||
-            u === "TRADING CUSTOMER" ||
-            u.startsWith("TRADING CUSTOMER") ||
-            u === "TRADING CLIENT" ||
-            u === "CUSTOMER" ||
-            u === "FINISHED PRODUCT"
-          );
-        };
-
-        const resolvedCustomerName = (!isValidCustomerName(item.customerName) || isGenericCust(item.customerName))
-          ? (item.orderNumber ? `Client Order (${item.orderNumber})` : "Client Order")
-          : item.customerName;
-
-        map.set(key, {
-          orderKey: key,
-          orderNumber: item.orderNumber,
-          customerName: resolvedCustomerName,
-          salesPersonName: item.salesPersonName || "Sales Executive",
-          projectName: item.projectName,
-          deliveryAddress: item.deliveryAddress,
-          salesOrderId: item.salesOrderId,
-          totalQty: remainingNum,
-          totalOrderedQty: ordNum,
-          totalDispatchedQty: dispNum,
-          isPartiallyDispatched: dispNum > 0 && remainingNum > 0,
-          items: [{
-            ...item,
-            customerName: resolvedCustomerName,
-            approvedQuantity: remainingNum,
-            remainingQuantity: remainingNum,
-            orderedQuantity: ordNum,
-            dispatchedQuantity: dispNum,
-            isPartiallyDispatched: dispNum > 0 && remainingNum > 0,
-          }],
-        });
-      }
-    });
-
-    return Array.from(map.values())
-      .filter((group) => {
-        const totalRemaining = group.items.reduce((sum, it) => sum + Number(it.remainingQuantity ?? it.approvedQuantity ?? 0), 0);
-        return totalRemaining > 0 && group.totalQty > 0;
-      })
-      .sort((a, b) => {
-        const numA = parseInt((a.orderNumber || "").replace(/\D/g, "")) || 0;
-        const numB = parseInt((b.orderNumber || "").replace(/\D/g, "")) || 0;
-        if (numA && numB && numA !== numB) return numB - numA;
-        return (b.orderNumber || "").localeCompare(a.orderNumber || "");
-      });
-  }, [filteredPendingItems]);
-
-  // Tab 1: Fresh Pending Orders (0% Dispatched, awaiting initial dispatch)
-  const groupedPendingOrders = useMemo(() => {
-    return allGroupedOrders.filter((group) => {
-      const isPartial = group.isPartiallyDispatched || (group.totalDispatchedQty > 0);
-      return !isPartial && group.totalQty > 0;
-    });
-  }, [allGroupedOrders]);
-
-  // Tab 2: Remaining Orders (Partially Dispatched orders with remaining quantity to fulfill)
-  const groupedRemainingOrders = useMemo(() => {
-    return allGroupedOrders.filter((group) => {
-      const isPartial = group.isPartiallyDispatched || (group.totalDispatchedQty > 0);
-      return isPartial && group.totalQty > 0;
-    });
-  }, [allGroupedOrders]);
-
-  const filteredRemainingItems = useMemo(() => {
-    return groupedRemainingOrders.flatMap((g) => g.items);
-  }, [groupedRemainingOrders]);
-
-  // Filter history items
-  const filteredHistoryItems = useMemo(() => {
-    const targetCat = isDispatch2 ? "D2" : "D1";
-    const categoryFiltered = historyDispatches.filter((d) => {
-      if (String(d.status || "").toUpperCase() !== "DELIVERED") return false;
-      let cat = (d as any).dispatchCategory || (d as any).dispatch_category;
-      if (!cat) {
-        const items = (d as any).items || [];
-        const hasTrading = items.some((it: any) => isTradingProduct(it.salesOrderItem?.product || it.product || it, productsMap));
-        cat = hasTrading ? "D2" : "D1";
-      }
-      const normCat = normalizeDispatchCategory(cat) || (isTradingProduct(d, productsMap) ? "D2" : "D1");
-      return normCat === targetCat;
-    });
-
-    const sorted = [...categoryFiltered].sort((a, b) => {
-      const tA = new Date(a.deliveredAt || (a as any).createdAt || 0).getTime();
-      const tB = new Date(b.deliveredAt || (b as any).createdAt || 0).getTime();
-      return tB - tA;
-    });
-
-    if (!search.trim()) return sorted;
-    return sorted.filter((d) => {
-      const cust = resolveCustomerName(d.salesOrder, d);
-      const itemNames = Array.isArray((d as any).items)
-        ? (d as any).items.map((it: any) => it?.product?.name || it?.productName || '').join(' ')
-        : '';
-      return matchesSmartSearch(
-        [
-          itemNames,
-          d.dispatchNo,
-          d.salesOrder?.orderNumber,
-          cust,
-          d.receivedBy,
-          d.receiverPhone,
-          d.driverName,
-          d.vehicleNumber,
-        ],
-        search,
-      );
-    });
-  }, [historyDispatches, search, isDispatch2]);
-
-  // KPI Computations
-  const totalPendingOrdersCount = groupedPendingOrders.length;
-  const totalPendingUnits = useMemo(() => {
-    return groupedPendingOrders.reduce((sum, g) => sum + g.totalQty, 0);
-  }, [groupedPendingOrders]);
-
-  const totalRemainingOrdersCount = groupedRemainingOrders.length;
-  const totalRemainingUnits = useMemo(() => {
-    return groupedRemainingOrders.reduce((sum, g) => sum + g.totalQty, 0);
-  }, [groupedRemainingOrders]);
-
-  const totalMfgItemsCount = useMemo(() => {
-    return filteredPendingItems.filter((i) => i.itemType === "WORK_ORDER").length;
-  }, [filteredPendingItems]);
-
-  const totalTradingItemsCount = useMemo(() => {
-    return filteredPendingItems.filter((i) => i.itemType === "TRADING_SALES_ORDER").length;
-  }, [filteredPendingItems]);
-
-  // Pagination slices across Pending, Remaining, and History tabs
-  const totalPendingPages = pageSize >= 99999 ? 1 : Math.ceil(groupedPendingOrders.length / pageSize) || 1;
-  const safePendingPage = Math.min(Math.max(1, currentPage), totalPendingPages);
-  const paginatedPendingOrders = useMemo(() => {
-    if (pageSize >= 99999) return groupedPendingOrders;
-    const start = (safePendingPage - 1) * pageSize;
-    return groupedPendingOrders.slice(start, start + pageSize);
-  }, [groupedPendingOrders, safePendingPage, pageSize]);
-
-  const totalRemainingPages = pageSize >= 99999 ? 1 : Math.ceil(groupedRemainingOrders.length / pageSize) || 1;
-  const safeRemainingPage = Math.min(Math.max(1, currentPage), totalRemainingPages);
-  const paginatedRemainingOrders = useMemo(() => {
-    if (pageSize >= 99999) return groupedRemainingOrders;
-    const start = (safeRemainingPage - 1) * pageSize;
-    return groupedRemainingOrders.slice(start, start + pageSize);
-  }, [groupedRemainingOrders, safeRemainingPage, pageSize]);
-
-  const totalHistoryPages = pageSize >= 99999 ? 1 : Math.ceil(filteredHistoryItems.length / pageSize) || 1;
-  const safeHistoryPage = Math.min(Math.max(1, currentPage), totalHistoryPages);
-  const paginatedHistoryItems = useMemo(() => {
-    if (pageSize >= 99999) return filteredHistoryItems;
-    const start = (safeHistoryPage - 1) * pageSize;
-    return filteredHistoryItems.slice(start, start + pageSize);
-  }, [filteredHistoryItems, safeHistoryPage, pageSize]);
+  const refreshActivePage = () => {
+    if (activeTab === "history") void refetchHistory();
+    else void refetch();
+  };
 
   const handleCreateOrderDispatch = (group: PendingOrderGroup) => {
     const params = new URLSearchParams();
@@ -2088,66 +879,64 @@ export default function DispatchOrdersPage() {
     router.push(`${basePath}/create-dispatch?${params.toString()}`);
   };
 
-  const handleExportCsv = () => {
-    if (activeTab === "pending" || activeTab === "remaining") {
-      const targetItems = activeTab === "remaining"
-        ? groupedRemainingOrders.flatMap((g) => g.items)
-        : groupedPendingOrders.flatMap((g) => g.items);
-      if (!targetItems.length) return;
-      const exportRows = targetItems.map((item) => ({
-        "Order Number": item.orderNumber,
-        "Customer": item.customerName,
-        "Sales Person": item.salesPersonName || "Sales Executive",
-        "Project": item.projectName || "—",
-        "Delivery Address": item.deliveryAddress,
-        "Product Item": item.productName,
-        "SKU": item.productSku || "—",
-        "Work Order #": item.workOrderNumber || "—",
-        "Fulfillment Type": item.itemType === "WORK_ORDER" ? "Manufacturing" : "Trading",
-        "Ordered Quantity": item.orderedQuantity ?? item.approvedQuantity,
-        "Already Dispatched": item.dispatchedQuantity ?? 0,
-        "Remaining Quantity": item.remainingQuantity ?? item.approvedQuantity,
-      }));
-      const headers = Object.keys(exportRows[0]);
-      const csvContent = [
-        headers.join(","),
-        ...exportRows.map((row) =>
-          headers.map((h) => `"${String((row as any)[h] ?? "").replace(/"/g, '""')}"`).join(",")
-        ),
-      ].join("\n");
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const handleExportCsv = async () => {
+    if (isExporting) return;
+    setIsExporting(true);
+    setExportError("");
+    try {
+      const csvChunks: string[] = [];
+      const exportLimit = 100;
+      let totalPages = 1;
+      for (let page = 1; page <= totalPages; page += 1) {
+        const response = await fetchDispatchOrdersPage(currentCategory, activeTab, page, exportLimit, debouncedSearch, 0);
+        if (response.pagination.page < page) break;
+        totalPages = response.pagination.totalPages;
+        const orders = response.data;
+        const rows = activeTab === "history"
+          ? orders.map((d: HistoryDispatch) => ({
+            "Dispatch Gate Pass": (d.dispatchNo || "").replace(/\s+/g, ""),
+            "Sales Order": d.salesOrder?.orderNumber || "—",
+            "Customer": resolveCustomerName(d.salesOrder, d),
+            "Sales Person": resolveSalesPersonName(d.salesOrder, d) || "Sales Executive",
+            "Received By": d.receivedBy || "—",
+            "Receiver Mobile": d.receiverPhone || "—",
+            "Driver": d.driverName || "—",
+            "Vehicle Number": d.vehicleNumber || "—",
+            "Delivered Timestamp": d.deliveredAt ? new Date(d.deliveredAt).toLocaleString("en-IN") : "—",
+            "Status": d.status,
+          }))
+          : orders.flatMap((order) => mapQueueOrder(order).items).map((item) => ({
+            "Order Number": item.orderNumber,
+            "Customer": item.customerName,
+            "Sales Person": item.salesPersonName || "Sales Executive",
+            "Project": item.projectName || "—",
+            "Delivery Address": item.deliveryAddress,
+            "Product Item": item.productName,
+            "SKU": item.productSku || "—",
+            "Work Order #": item.workOrderNumber || "—",
+            "Fulfillment Type": item.itemType === "WORK_ORDER" ? "Manufacturing" : "Trading",
+            "Ordered Quantity": item.orderedQuantity ?? item.approvedQuantity,
+            "Already Dispatched": item.dispatchedQuantity ?? 0,
+            "Remaining Quantity": item.remainingQuantity ?? item.approvedQuantity,
+          }));
+        if (!rows.length) continue;
+        if (!csvChunks.length) csvChunks.push(Object.keys(rows[0]).join(",") + "\n");
+        csvChunks.push(rows.map((row) =>
+          Object.values(row).map((value) => `"${String(value ?? "").replace(/"/g, '""')}"`).join(","),
+        ).join("\n") + "\n");
+      }
+      if (!csvChunks.length) return;
+      const blob = new Blob(csvChunks, { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
       link.download = `${activeTab}_dispatches_${new Date().toISOString().slice(0, 10)}.csv`;
       link.click();
-    } else {
-      if (!filteredHistoryItems.length) return;
-      const exportRows = filteredHistoryItems.map((d) => ({
-        "Dispatch Gate Pass": (d.dispatchNo || "").replace(/\s+/g, ""),
-        "Sales Order": d.salesOrder?.orderNumber || "—",
-        "Customer": resolveCustomerName(d.salesOrder, d),
-        "Sales Person": resolveSalesPersonName(d.salesOrder, d, usersMap) || "Sales Executive",
-        "Received By": d.receivedBy || "—",
-        "Receiver Mobile": d.receiverPhone || "—",
-        "Driver": d.driverName || "—",
-        "Vehicle Number": d.vehicleNumber || "—",
-        "Delivered Timestamp": d.deliveredAt ? new Date(d.deliveredAt).toLocaleString("en-IN") : "—",
-        "Status": d.status,
-      }));
-      const headers = Object.keys(exportRows[0]);
-      const csvContent = [
-        headers.join(","),
-        ...exportRows.map((row) =>
-          headers.map((h) => `"${String((row as any)[h] ?? "").replace(/"/g, '""')}"`).join(",")
-        ),
-      ].join("\n");
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `dispatch_history_${new Date().toISOString().slice(0, 10)}.csv`;
-      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch {
+      setExportError("Manifest export failed. Try again.");
+    } finally {
+      setIsExporting(false);
     }
   };
 
@@ -2232,7 +1021,7 @@ export default function DispatchOrdersPage() {
               <div className={styles.tabSwitcher}>
                 <button
                   type="button"
-                  onClick={() => setActiveTab("pending")}
+                  onClick={() => selectTab("pending")}
                   className={`${styles.tabBtn} ${activeTab === "pending" ? styles.tabBtnActive : ""}`}
                 >
                   <Package size={15} />
@@ -2244,7 +1033,7 @@ export default function DispatchOrdersPage() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab("remaining")}
+                  onClick={() => selectTab("remaining")}
                   className={`${styles.tabBtn} ${activeTab === "remaining" ? styles.tabBtnActive : ""}`}
                 >
                   <Layers size={15} />
@@ -2256,13 +1045,13 @@ export default function DispatchOrdersPage() {
 
                 <button
                   type="button"
-                  onClick={() => setActiveTab("history")}
+                  onClick={() => selectTab("history")}
                   className={`${styles.tabBtn} ${activeTab === "history" ? styles.tabBtnActive : ""}`}
                 >
                   <History size={15} />
                   <span>Dispatch History & POD</span>
                   <span className={`${styles.tabBadge} ${activeTab === "history" ? styles.tabBadgeActive : ""}`}>
-                    {filteredHistoryItems.length}
+                    {totalHistoryCount ?? "—"}
                   </span>
                 </button>
               </div>
@@ -2300,27 +1089,26 @@ export default function DispatchOrdersPage() {
               <div className={styles.toolbarActions}>
                 <button
                   type="button"
-                  onClick={() => {
-                    refetch();
-                    refetchHistory();
-                  }}
+                  onClick={refreshActivePage}
                   className={styles.btnActionLight}
                   title="Refresh dispatch data"
                 >
-                  <RefreshCw size={14} className={isRefetching || isHistoryLoading ? "animate-spin" : ""} />
+                  <RefreshCw size={14} className={isRefetching || isHistoryRefetching ? "animate-spin" : ""} />
                   <span>Refresh</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleExportCsv}
+                  disabled={isExporting || activeTotal === 0 || search.trim() !== debouncedSearch}
                   className={styles.btnActionPrimary}
                   title="Export current view to CSV"
                 >
                   <Download size={14} />
-                  <span>Export Manifest</span>
+                  <span>{isExporting ? "Exporting…" : "Export Manifest"}</span>
                 </button>
               </div>
+              {exportError && <p role="alert">{exportError}</p>}
             </div>
           </div>
 
@@ -2359,7 +1147,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Empty State */}
-              {!isLoading && !error && groupedPendingOrders.length === 0 && (
+              {!isLoading && !error && pageOrders.length === 0 && (
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIconBox}>
                     <Package size={28} />
@@ -2386,7 +1174,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Grouped Sales Order Cards */}
-              {!isLoading && !error && paginatedPendingOrders.map((group) => {
+              {!isLoading && !error && pageOrders.map((group) => {
                 const cleanOrderNo = formatCleanNo(group.orderNumber);
                 const isCopied = copiedOrder === group.orderNumber;
 
@@ -2633,14 +1421,14 @@ export default function DispatchOrdersPage() {
                 );
               })}
 
-              {!isLoading && !error && groupedPendingOrders.length > 0 && (
+              {!isLoading && !error && pageOrders.length > 0 && (
                 <div style={{ marginTop: 12, borderRadius: 12, overflow: "hidden", border: "1px solid #e2e8f0" }}>
                   <PaginationControl
-                    currentPage={safePendingPage}
-                    totalPages={totalPendingPages}
-                    totalItems={groupedPendingOrders.length}
+                    currentPage={pagination?.page ?? currentPage}
+                    totalPages={pagination?.totalPages ?? 1}
+                    totalItems={activeTotal}
                     pageSize={pageSize}
-                    pageSizeOptions={[10, 25, 50, 100, "all"]}
+                    pageSizeOptions={[10, 25, 50, 100]}
                     themeColor={isDispatch2 ? "#059669" : "#2563eb"}
                     onPageChange={(page) => {
                       setCurrentPage(page);
@@ -2690,7 +1478,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Empty State */}
-              {!isLoading && !error && groupedRemainingOrders.length === 0 && (
+              {!isLoading && !error && pageOrders.length === 0 && (
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIconBox} style={{ background: "#fffbeb", color: "#d97706" }}>
                     <Layers size={28} />
@@ -2717,7 +1505,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Grouped Remaining Order Cards */}
-              {!isLoading && !error && paginatedRemainingOrders.map((group) => {
+              {!isLoading && !error && pageOrders.map((group) => {
                 const cleanOrderNo = formatCleanNo(group.orderNumber);
                 const isCopied = copiedOrder === group.orderNumber;
                 const totalOrd = group.totalOrderedQty || group.totalQty;
@@ -3051,14 +1839,14 @@ export default function DispatchOrdersPage() {
                 );
               })}
 
-              {!isLoading && !error && groupedRemainingOrders.length > 0 && (
+              {!isLoading && !error && pageOrders.length > 0 && (
                 <div style={{ marginTop: 12, borderRadius: 12, overflow: "hidden", border: "1px solid #e2e8f0" }}>
                   <PaginationControl
-                    currentPage={safeRemainingPage}
-                    totalPages={totalRemainingPages}
-                    totalItems={groupedRemainingOrders.length}
+                    currentPage={pagination?.page ?? currentPage}
+                    totalPages={pagination?.totalPages ?? 1}
+                    totalItems={activeTotal}
                     pageSize={pageSize}
-                    pageSizeOptions={[10, 25, 50, 100, "all"]}
+                    pageSizeOptions={[10, 25, 50, 100]}
                     themeColor={isDispatch2 ? "#059669" : "#d97706"}
                     onPageChange={(page) => {
                       setCurrentPage(page);
@@ -3088,7 +1876,13 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* Empty State */}
-              {!isHistoryLoading && filteredHistoryItems.length === 0 && (
+              {!isHistoryLoading && historyError && (
+                <div role="alert">
+                  <p>Dispatch history could not be loaded.</p>
+                  <button type="button" onClick={refreshActivePage}>Try Again</button>
+                </div>
+              )}
+              {!isHistoryLoading && !historyError && pageHistory.length === 0 && (
                 <div className={styles.emptyState}>
                   <div className={styles.emptyIconBox}>
                     <History size={28} />
@@ -3105,7 +1899,7 @@ export default function DispatchOrdersPage() {
               )}
 
               {/* History Table */}
-              {!isHistoryLoading && filteredHistoryItems.length > 0 && (
+              {!isHistoryLoading && !historyError && pageHistory.length > 0 && (
                 <table className={styles.historyTable}>
                   <thead>
                     <tr>
@@ -3120,7 +1914,7 @@ export default function DispatchOrdersPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {paginatedHistoryItems.map((dispatchItem) => {
+                    {pageHistory.map((dispatchItem) => {
                       const cleanDispNo = formatCleanNo(dispatchItem.dispatchNo);
                       const cleanSoNo = formatCleanNo(dispatchItem.salesOrder?.orderNumber);
 
@@ -3215,10 +2009,10 @@ export default function DispatchOrdersPage() {
                                     alignItems: "center",
                                     gap: 3,
                                   }}
-                                  title={`Sales Person: ${resolveSalesPersonName(dispatchItem.salesOrder, dispatchItem, usersMap)}`}
+                                  title={`Sales Person: ${resolveSalesPersonName(dispatchItem.salesOrder, dispatchItem)}`}
                                 >
                                   <User size={10} color="#0284c7" />
-                                  {resolveSalesPersonName(dispatchItem.salesOrder, dispatchItem, usersMap)}
+                                  {resolveSalesPersonName(dispatchItem.salesOrder, dispatchItem)}
                                 </span>
                               </div>
                             </div>
@@ -3329,13 +2123,13 @@ export default function DispatchOrdersPage() {
                 </table>
               )}
 
-              {!isHistoryLoading && filteredHistoryItems.length > 0 && (
+              {!isHistoryLoading && !historyError && pageHistory.length > 0 && (
                 <PaginationControl
-                  currentPage={safeHistoryPage}
-                  totalPages={totalHistoryPages}
-                  totalItems={filteredHistoryItems.length}
+                  currentPage={pagination?.page ?? currentPage}
+                  totalPages={pagination?.totalPages ?? 1}
+                  totalItems={activeTotal}
                   pageSize={pageSize}
-                  pageSizeOptions={[10, 25, 50, 100, "all"]}
+                  pageSizeOptions={[10, 25, 50, 100]}
                   themeColor={isDispatch2 ? "#059669" : "#2563eb"}
                   onPageChange={(page) => {
                     setCurrentPage(page);

@@ -86,6 +86,7 @@ export class WorkflowService {
       currentStateId: string;
       actionName: string;
       userId: string;
+      companyId?: string;
       remarks?: string;
     },
     db: Prisma.TransactionClient | PrismaService = this.prisma,
@@ -191,10 +192,12 @@ export class WorkflowService {
     const toState = transition.workflow.states.find(
       (s: any) => s.id === transition.toStateId,
     );
-    const company = await db.company.findFirst({
-      select: { id: true },
-      orderBy: { createdAt: 'asc' },
-    });
+    const companyId = params.companyId ?? (
+      await db.company.findFirst({
+        select: { id: true },
+        orderBy: { createdAt: 'asc' },
+      })
+    )?.id;
 
     // Record history using the new generic WorkflowHistory schema
     try {
@@ -202,6 +205,7 @@ export class WorkflowService {
         data: {
           entityId: params.entityId,
           entityType: params.entityType,
+          companyId: params.companyId,
           fromStatus: fromState?.name || 'Unknown',
           toStatus: toState?.name || 'Unknown',
           action: params.actionName,
@@ -217,7 +221,7 @@ export class WorkflowService {
       await db.auditLog.create({
         data: {
           actorUserId: params.userId,
-          companyId: company?.id,
+          companyId,
           action: params.actionName,
           entityType: params.entityType,
           entityId: params.entityId,
@@ -244,10 +248,10 @@ export class WorkflowService {
           })
         : null;
 
-      if (userExists && company?.id) {
+      if (userExists && companyId) {
         await db.notification.create({
           data: {
-            companyId: company.id,
+            companyId,
             userId: userExists.id,
             title: `${params.entityType} Update`,
             message: `${params.entityType} transitioned to ${toState?.name || 'Unknown'} via ${params.actionName}`,

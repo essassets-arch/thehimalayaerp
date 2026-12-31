@@ -244,10 +244,10 @@ export default function GlobalOrderTracker() {
         router.push(`/dispatch/delivery`);
         break;
       case 'RECORD_PAY':
-        router.push(user?.role === 'Finance Executive' || user?.role === 'finance-executive' ? `/finance-executive/payment-verification` : `/finance/invoices`);
+        router.push(user?.role === 'Finance Executive' || user?.role === 'finance-executive' ? '/finance-executive/payment-verification' : '/finance/payment-verification');
         break;
       case 'VERIFY_PAY':
-        router.push(user?.role === 'Finance Executive' || user?.role === 'finance-executive' ? `/finance-executive/payment-verification` : `/finance/invoices`);
+        router.push(user?.role === 'Finance Executive' || user?.role === 'finance-executive' ? '/finance-executive/payment-verification' : '/finance/payment-verification');
         break;
       case 'CLOSE_ORDER': {
         const confirm = await Swal.fire({

@@ -28,6 +28,7 @@ export interface DashboardRange {
 interface DashboardFinance {
   totalSales: number;
   invoicedOrders: number;
+  hasPostedInvoiceHistory: boolean;
   previousSales: number;
   paymentReceived: number;
   outstanding: number;
@@ -119,6 +120,7 @@ export async function getDashboardFinance(
                                AND ${utcTimestamp(asOf > chart.to ? asOf : chart.to)}
     )
     SELECT sales AS "totalSales", orders AS "invoicedOrders", previous_sales AS "previousSales",
+      EXISTS (SELECT 1 FROM invoice_scope WHERE posted_at <= ${utcTimestamp(asOf)}) AS "hasPostedInvoiceHistory",
       (SELECT COALESCE(SUM(amount), 0) FROM payment_scope
        WHERE "receivedAt" BETWEEN ${utcTimestamp(range.from)} AND ${utcTimestamp(asOf)}
          AND ("verifiedAt" IS NULL OR "verifiedAt" <= ${utcTimestamp(asOf)})
@@ -177,6 +179,7 @@ interface DashboardOrders {
   pending: number;
   urgent: number;
   awaitingDispatch: number;
+  bookedOrderCount: bigint;
   totalBooked: number;
   customers: Array<{
     customerId: string;
@@ -232,6 +235,7 @@ export async function getDashboardOrderRollup(
            COUNT(*) FILTER (WHERE status <> 'COMPLETED'
              AND (remarks ILIKE '%urgent%' OR "deliveryTerms" ILIKE '%urgent%')) AS urgent,
            COUNT(*) FILTER (WHERE status = 'READY_FOR_DISPATCH') AS "awaitingDispatch",
+           COUNT(*) AS "bookedOrderCount",
            COALESCE(SUM("totalAmount"), 0) AS "totalBooked",
            COALESCE((SELECT jsonb_agg(to_jsonb(c) ORDER BY c."salesValue" DESC, c."customerId") FROM (
              SELECT "customerId", "companyName" AS name, SUM("totalAmount") AS "salesValue", COUNT(*) AS "orderCount"

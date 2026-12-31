@@ -56,11 +56,12 @@ export class DispatchController {
     @Query('dateFrom') dateFrom?: string,
     @Query('dateTo') dateTo?: string,
     @Query('compact') compact?: string,
+    @Query('sort') sort?: string,
   ) {
     const { userId } = this.extractAuthData(req, headers);
     const hasPagination = page !== undefined && page !== '';
-    const options =
-      hasPagination || limit || search || salesOrderId || dateFrom || dateTo || compact
+    const options: Parameters<DispatchService['listDispatches']>[4] =
+      hasPagination || limit || search || salesOrderId || dateFrom || dateTo || compact || sort
         ? {
             page: hasPagination ? Math.max(1, parseInt(page!, 10) || 1) : undefined,
             limit: limit ? Math.min(2000, Math.max(1, parseInt(limit, 10) || 25)) : undefined,
@@ -69,6 +70,7 @@ export class DispatchController {
             dateFrom: dateFrom?.trim() || undefined,
             dateTo: dateTo?.trim() || undefined,
             compact: compact !== 'false',
+            sort: sort === 'delivered' ? 'delivered' : undefined,
           }
         : undefined;
     const dispatches = await this.dispatchService.listDispatches(
@@ -137,17 +139,19 @@ export class DispatchController {
     @Query('limit') limit?: string,
     @Query('search') search?: string,
     @Query('onlyRemaining') onlyRemaining?: string,
+    @Query('view') view?: string,
   ) {
     const userId = req.user?.sub;
     const companyId = this.extractAuthorizedTenant(req, headers);
     const hasPagination = page !== undefined && page !== '';
-    const options =
+    const options: Parameters<DispatchService['getDispatchQueue']>[4] =
       hasPagination || limit || search || onlyRemaining
         ? {
             page: hasPagination ? Math.max(1, parseInt(page!, 10) || 1) : undefined,
             limit: limit ? Math.min(500, Math.max(1, parseInt(limit, 10) || 25)) : undefined,
             search: search?.trim() || undefined,
             onlyRemaining: onlyRemaining === 'true' || onlyRemaining === '1',
+            view: view === 'pending' || view === 'remaining' ? view : undefined,
           }
         : undefined;
     const queue = await this.dispatchService.getDispatchQueue(
