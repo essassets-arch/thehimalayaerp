@@ -8,6 +8,7 @@ import { WorkflowService } from '../workflow/workflow.service';
 import { CreditService } from '../finance/credit.service';
 import { SequenceService } from '../../common/sequence/sequence.service';
 import { Decimal } from '@prisma/client/runtime/library';
+import { DispatchStatus } from '@prisma/client';
 import { getAdvancedScope, getSalesScope } from '../../common/utils/rbac.util';
 import { CreateDispatchDto } from './dto/create-dispatch.dto';
 import { ConfirmDeliveryDto } from './dto/confirm-delivery.dto';
@@ -3285,7 +3286,23 @@ export class DispatchService {
       }
     }
 
-    // 3. Batch-compute authoritative dispatched & remaining quantities in ONE SQL groupBy
+    // 3. Batch-compute authoritative dispatched & remaining quantities using strictly valid DispatchStatus enum values.
+    // NOTE: DispatchStatus has NO 'CANCELLED' or 'REJECTED' values; using invalid enum strings in Prisma
+    // throws PrismaClientValidationError and would silently zero out dispatched quantities!
+    const ACTIVE_DISPATCH_STATUSES: DispatchStatus[] = [
+      DispatchStatus.PENDING_DISPATCH,
+      DispatchStatus.DISPATCH_APPROVED,
+      DispatchStatus.READY_FOR_PICKUP,
+      DispatchStatus.VEHICLE_ASSIGNED,
+      DispatchStatus.LOADING_IN_PROGRESS,
+      DispatchStatus.DISPATCHED,
+      DispatchStatus.IN_TRANSIT,
+      DispatchStatus.OUT_FOR_DELIVERY,
+      DispatchStatus.DELIVERED,
+      DispatchStatus.POD_RECEIVED,
+      DispatchStatus.DISPATCH_CLOSED,
+    ];
+
     let orders = Array.from(ordersMap.values());
     const allSoItemIds = Array.from(
       new Set(
@@ -3296,23 +3313,85 @@ export class DispatchService {
     );
 
     const dispatchedBySoItem = new Map<string, number>();
-    if (allSoItemIds.length > 0 && this.prisma.dispatchItem?.groupBy) {
-      try {
-        const grouped = await this.prisma.dispatchItem.groupBy({
-          by: ['salesOrderItemId'],
-          where: {
-            salesOrderItemId: { in: allSoItemIds },
-            dispatch: {
-              status: { notIn: ['CANCELLED', 'REJECTED'] as any },
-            },
-          },
-          _sum: { quantity: true },
-        });
-        for (const g of grouped) {
-          dispatchedBySoItem.set(g.salesOrderItemId, Number(g._sum.quantity || 0));
+    if (allSoItemIds.length > 0 && this.prisma.dispatchItem) {
+      const CHUNK_SIZE = 1000;
+      for (let offset = 0; offset < allSoItemIds.length; offset += CHUNK_SIZE) {
+        const chunk = allSoItemIds.slice(offset, offset + CHUNK_SIZE);
+        let chunkAggregated = false;
+
+        if (typeof this.prisma.dispatchItem.groupBy === 'function') {
+          try {
+            const grouped = await this.prisma.dispatchItem.groupBy({
+              by: ['salesOrderItemId'],
+              where: {
+                salesOrderItemId: { in: chunk },
+                dispatch: {
+                  status: { in: ACTIVE_DISPATCH_STATUSES },
+                },
+              },
+              _sum: { quantity: true },
+            });
+            for (const g of grouped) {
+              const prev = dispatchedBySoItem.get(g.salesOrderItemId) || 0;
+              dispatchedBySoItem.set(g.salesOrderItemId, prev + Number(g._sum.quantity || 0));
+            }
+            chunkAggregated = true;
+          } catch (aggErr) {
+            console.warn('[getDispatchQueue] dispatchItem.groupBy failed, falling back to findMany:', aggErr);
+          }
         }
-      } catch (aggErr) {
-        console.warn('[getDispatchQueue] dispatchItem.groupBy skipped:', aggErr);
+
+        if (!chunkAggregated && typeof this.prisma.dispatchItem.findMany === 'function') {
+          const rows = await this.prisma.dispatchItem.findMany({
+            where: {
+              salesOrderItemId: { in: chunk },
+              dispatch: {
+                status: { in: ACTIVE_DISPATCH_STATUSES },
+              },
+            },
+            select: {
+              salesOrderItemId: true,
+              quantity: true,
+            },
+          });
+          for (const row of rows) {
+            if (!row.salesOrderItemId) continue;
+            const prev = dispatchedBySoItem.get(row.salesOrderItemId) || 0;
+            dispatchedBySoItem.set(row.salesOrderItemId, prev + Number(row.quantity || 0));
+          }
+        }
+      }
+    }
+
+    // Fallback lookup ONLY for any legacy queue item missing salesOrderItemId (matches via salesOrderId + productId)
+    const missingItemSoIds = Array.from(
+      new Set(
+        orders
+          .filter((o: any) => o.salesOrderId && (o.items || []).some((it: any) => !it.salesOrderItemId && it.productId))
+          .map((o: any) => o.salesOrderId),
+      ),
+    );
+    const dispatchedByOrderProduct = new Map<string, number>();
+    if (missingItemSoIds.length > 0 && typeof this.prisma.dispatchItem?.findMany === 'function') {
+      const legacyRows = await this.prisma.dispatchItem.findMany({
+        where: {
+          dispatch: {
+            salesOrderId: { in: missingItemSoIds },
+            status: { in: ACTIVE_DISPATCH_STATUSES },
+          },
+        },
+        select: {
+          quantity: true,
+          dispatch: { select: { salesOrderId: true } },
+          salesOrderItem: { select: { productId: true } },
+        },
+      });
+      for (const row of legacyRows as any[]) {
+        const soId = row?.dispatch?.salesOrderId;
+        const prodId = row?.salesOrderItem?.productId;
+        if (!soId || !prodId) continue;
+        const key = `${soId}::${prodId}`;
+        dispatchedByOrderProduct.set(key, (dispatchedByOrderProduct.get(key) || 0) + Number(row.quantity || 0));
       }
     }
 
@@ -3323,7 +3402,9 @@ export class DispatchService {
             const ordered = Number(it.orderedQuantity ?? it.approvedQuantity ?? it.dispatchableQuantity ?? 0);
             const dispatched = it.salesOrderItemId
               ? Number(dispatchedBySoItem.get(it.salesOrderItemId) || 0)
-              : 0;
+              : (order.salesOrderId && it.productId
+                  ? Number(dispatchedByOrderProduct.get(`${order.salesOrderId}::${it.productId}`) || 0)
+                  : 0);
             const remaining = Math.max(0, ordered - dispatched);
             return {
               ...it,

@@ -260,4 +260,120 @@ describe('DispatchService queue tenant isolation', () => {
     expect(queue[0].customer.companyName).toBe('Apex Builders & Infra');
     expect(queue[0].customerName).not.toBe('Trading Customer');
   });
+
+  it('excludes fully dispatched/delivered orders (e.g. HCPPL/2627/1139) from pending queue using valid DispatchStatus enum values', async () => {
+    const completedSalesOrder = {
+      id: '6aaa0e85-706c-43b5-883e-05a3ad731dff',
+      orderNumber: 'HCPPL/2627/1139',
+      status: 'COMPLETED',
+      orderDate: new Date('2027-01-01T07:00:00Z'),
+      createdAt: new Date('2027-01-01T07:00:00Z'),
+      customer: { companyName: 'RAJYASH GROUP' },
+      salesExecutive: { id: 'se-1', name: 'SuperSales One', email: 'ss1@himalayaerp.com' },
+      items: [
+        {
+          id: '9875d8fa-2c79-4a6a-a850-f79eab991e70',
+          productId: '437a7efb-275d-4684-8538-a31f18bd11f3',
+          orderedQuantity: 2,
+          unit: 'PCS',
+          productCodeSnapshot: 'HIMALAYAFRPMHC1200X1200E600GRAY',
+          productNameSnapshot: 'HIMALAYA FRP MHC 1200X1200 E600 GRAY',
+          product: {
+            id: '437a7efb-275d-4684-8538-a31f18bd11f3',
+            name: 'HIMALAYA FRP MHC 1200X1200 E600 GRAY',
+            sku: 'HIMALAYAFRPMHC1200X1200E600GRAY',
+            productType: 'MANUFACTURING',
+            isTrading: false,
+            dispatchCategory: 'D1',
+            unit: 'PCS',
+          },
+          workOrders: [],
+        },
+      ],
+      productionPlans: [],
+    };
+
+    const groupBy = jest.fn().mockImplementation(async ({ where }: any) => {
+      // Guard against the invalid DispatchStatus enum bug (neither CANCELLED nor REJECTED exist in DispatchStatus)
+      const statusFilter = where?.dispatch?.status;
+      expect(statusFilter?.notIn).toBeUndefined();
+      expect(Array.isArray(statusFilter?.in)).toBe(true);
+      expect(statusFilter.in).not.toContain('CANCELLED');
+      expect(statusFilter.in).not.toContain('REJECTED');
+      expect(statusFilter.in).toContain('DELIVERED');
+      expect(statusFilter.in).toContain('IN_TRANSIT');
+      return [
+        {
+          salesOrderItemId: '9875d8fa-2c79-4a6a-a850-f79eab991e70',
+          _sum: { quantity: 2 },
+        },
+      ];
+    });
+
+    const service = new DispatchService({
+      salesOrderAllocation: { findMany: jest.fn().mockResolvedValue([]) },
+      workOrder: { findMany: jest.fn().mockResolvedValue([]) },
+      finishedGoods: { findMany: jest.fn().mockResolvedValue([]) },
+      salesOrder: { findMany: jest.fn().mockResolvedValue([completedSalesOrder]) },
+      dispatchItem: { groupBy },
+    } as any, {} as any, {} as any, {} as any);
+
+    const queue: any = await service.getDispatchQueue('u-ravikant', 'DISPATCH_1', 'tenant-a', 'D1');
+    expect(groupBy).toHaveBeenCalledTimes(1);
+    expect(queue).toHaveLength(0);
+  });
+
+  it('computes partial dispatch remaining quantities and falls back to findMany if groupBy fails', async () => {
+    const partialOrder = {
+      id: 'so-partial-1',
+      orderNumber: 'HCPPL/2627/1140',
+      status: 'READY_FOR_DISPATCH',
+      orderDate: new Date('2027-01-01T08:00:00Z'),
+      createdAt: new Date('2027-01-01T08:00:00Z'),
+      customer: { companyName: 'Partial Client' },
+      items: [
+        {
+          id: 'soi-partial-1',
+          productId: 'prod-1',
+          orderedQuantity: 10,
+          unit: 'PCS',
+          productCodeSnapshot: 'FRP-600',
+          productNameSnapshot: 'FRP Cover 600',
+          product: {
+            id: 'prod-1',
+            name: 'FRP Cover 600',
+            sku: 'FRP-600',
+            productType: 'MANUFACTURING',
+            isTrading: false,
+            dispatchCategory: 'D1',
+            unit: 'PCS',
+          },
+          workOrders: [],
+        },
+      ],
+      productionPlans: [],
+    };
+
+    const groupBy = jest.fn().mockRejectedValue(new Error('groupBy unavailable'));
+    const findMany = jest.fn().mockResolvedValue([
+      { salesOrderItemId: 'soi-partial-1', quantity: 4 },
+    ]);
+
+    const service = new DispatchService({
+      salesOrderAllocation: { findMany: jest.fn().mockResolvedValue([]) },
+      workOrder: { findMany: jest.fn().mockResolvedValue([]) },
+      finishedGoods: { findMany: jest.fn().mockResolvedValue([]) },
+      salesOrder: { findMany: jest.fn().mockResolvedValue([partialOrder]) },
+      dispatchItem: { groupBy, findMany },
+    } as any, {} as any, {} as any, {} as any);
+
+    const queue: any = await service.getDispatchQueue('u-ravikant', 'DISPATCH_1', 'tenant-a', 'D1');
+    expect(groupBy).toHaveBeenCalledTimes(1);
+    expect(findMany).toHaveBeenCalledTimes(1);
+    expect(queue).toHaveLength(1);
+    expect(queue[0].orderedQuantity).toBe(10);
+    expect(queue[0].dispatchedQuantity).toBe(4);
+    expect(queue[0].remainingQuantity).toBe(6);
+    expect(queue[0].isPartiallyDispatched).toBe(true);
+  });
 });

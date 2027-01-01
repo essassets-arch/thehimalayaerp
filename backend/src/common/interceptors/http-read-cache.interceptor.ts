@@ -50,6 +50,8 @@ export class HttpReadCacheInterceptor implements NestInterceptor {
     '/backup',
     '/database-backup',
     '/production/incoming-orders',
+    '/logistics/dispatches/queue',
+    '/logistics/dispatches/dashboard-summary',
   ];
 
   // Background telemetry, presence pings, and read-receipt writes must not wipe out

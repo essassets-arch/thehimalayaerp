@@ -958,7 +958,7 @@ export default function DispatchOrdersPage() {
       };
 
       const queuePayload = await Promise.allSettled([
-        backendFetch<any>(`/api/backend/logistics/dispatches/queue?category=${currentCategory}`, { cacheTtlMs: 15000 }),
+        backendFetch<any>(`/api/backend/logistics/dispatches/queue?category=${currentCategory}`, { cacheTtlMs: 0 }),
       ]).then((r) => r[0]);
 
       const workOrders: any[] = [];
@@ -1187,9 +1187,17 @@ export default function DispatchOrdersPage() {
             : Math.max(0, orderedQty - fromActiveDispatches);
           if (remaining <= 0 && fromActiveDispatches > 0) return;
 
+          const isItemTrading =
+            qItem.isTrading === true ||
+            normalizeDispatchCategory(qItem.dispatchCategory || qItem.dispatch_category || qItem.product?.dispatchCategory) === "D2" ||
+            String(qItem.productType || qItem.product?.productType || "").toUpperCase() === "TRADING" ||
+            (qItem.isTrading !== false &&
+              normalizeDispatchCategory(qItem.dispatchCategory || qItem.dispatch_category) !== "D1" &&
+              isTradingProduct(qItem, productsMap));
+
           unifiedDirectDispatches.push({
             id: `alloc-${qItem.allocationId || qItem.id || Math.random()}`,
-            itemType: (qItem.workOrderId || qOrder.workOrderId) ? "WORK_ORDER" : "TRADING_SALES_ORDER",
+            itemType: isItemTrading ? "TRADING_SALES_ORDER" : "WORK_ORDER",
             orderNumber: soNumber,
             orderDate: qOrder.orderDate || undefined,
             customerName,
@@ -1672,7 +1680,8 @@ export default function DispatchOrdersPage() {
         return rem > 0;
       });
     },
-    staleTime: 15000,
+    staleTime: 0,
+    refetchOnMount: "always",
     refetchInterval: 60000,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
