@@ -376,4 +376,173 @@ describe('DispatchService queue tenant isolation', () => {
     expect(queue[0].remainingQuantity).toBe(6);
     expect(queue[0].isPartiallyDispatched).toBe(true);
   });
+
+  it('scopes getCreateContext directSalesOrder by tenant and resolves salesOrder via workOrderIds fallback', async () => {
+    const soFindFirst = jest.fn().mockResolvedValue({
+      id: 'aa3837d7-d7cd-4fc0-a2a1-fc8a8985f7a3',
+      orderNumber: 'HCPPL/2627/0720',
+      items: [
+        {
+          id: '72166055-4a1a-42e4-b825-7db69c65acf9',
+          orderedQuantity: 33,
+          product: { id: 'p-wgc', dispatchCategory: 'D1', isTrading: false, productType: 'MANUFACTURING' },
+          dispatchItems: [],
+        },
+      ],
+    });
+    const woFindFirst = jest.fn().mockResolvedValue({
+      salesOrderItem: { salesOrderId: 'aa3837d7-d7cd-4fc0-a2a1-fc8a8985f7a3' },
+      productionPlan: null,
+    });
+
+    const service = new DispatchService({
+      salesOrderAllocation: { findMany: jest.fn().mockResolvedValue([]) },
+      workOrder: { findMany: jest.fn().mockResolvedValue([]), findFirst: woFindFirst },
+      finishedGoods: { findMany: jest.fn().mockResolvedValue([]) },
+      salesOrder: { findMany: jest.fn().mockResolvedValue([]), findFirst: soFindFirst },
+      dispatch: { findMany: jest.fn().mockResolvedValue([]) },
+      salesInvoice: { findMany: jest.fn().mockResolvedValue([]) },
+    } as any, {} as any, {} as any, {} as any);
+
+    const ctx = await service.getCreateContext('u-ravikant', 'DISPATCH_1', 'tenant-a', {
+      category: 'D1',
+      workOrderIds: ['87c7f495-89de-4b8b-a799-603383d86ba6'],
+    });
+
+    expect(woFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: { in: ['87c7f495-89de-4b8b-a799-603383d86ba6'] } } }),
+    );
+    expect(soFindFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: 'aa3837d7-d7cd-4fc0-a2a1-fc8a8985f7a3',
+          customer: { companyId: 'tenant-a' },
+        }),
+      }),
+    );
+    expect(ctx.directSalesOrder?.orderNumber).toBe('HCPPL/2627/0720');
+  });
+
+  it('keeps WorkOrder READY_FOR_DISPATCH on partial dispatch and uses canonical so.id on invoice creation', async () => {
+    const woUpdateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const fgUpdateMany = jest.fn().mockResolvedValue({ count: 0 });
+    const invoiceCreate = jest.fn().mockResolvedValue({ id: 'inv-1' });
+    const soUpdate = jest.fn().mockResolvedValue({});
+
+    const txMock: any = {
+      salesOrder: {
+        findUnique: jest
+          .fn()
+          .mockResolvedValueOnce(null) // simulate dto.salesOrderId passed as orderNumber
+          .mockResolvedValueOnce({
+            id: 'so-uuid-0720',
+            items: [
+              {
+                id: 'soi-wgc',
+                orderedQuantity: 33,
+                dispatchItems: [{ quantity: 15, dispatch: { status: 'IN_TRANSIT' } }],
+              },
+            ],
+          }),
+        findFirst: jest.fn().mockResolvedValue({
+          id: 'so-uuid-0720',
+          orderNumber: 'HCPPL/2627/0720',
+          customer: { id: 'cust-1', companyId: 'tenant-a', companyName: 'Kantilal' },
+          items: [
+            {
+              id: 'soi-wgc',
+              productId: 'prod-wgc',
+              productNameSnapshot: 'HIMALAYA FRP WGC 600X600 LD GREEN',
+              orderedQuantity: 33,
+              unitPrice: 100,
+              discountPercent: 0,
+              taxPercent: 18,
+              dispatchItems: [],
+            },
+          ],
+          workflowState: { id: 'ws-1' },
+        }),
+        update: soUpdate,
+      },
+      $queryRaw: jest.fn().mockResolvedValue([]),
+      salesOrderItem: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'soi-wgc',
+            productId: 'prod-wgc',
+            productNameSnapshot: 'HIMALAYA FRP WGC 600X600 LD GREEN',
+            orderedQuantity: 33,
+            unitPrice: 100,
+            discountPercent: 0,
+            taxPercent: 18,
+            dispatchItems: [],
+          },
+        ]),
+      },
+      warehouse: { findFirst: jest.fn().mockResolvedValue({ id: 'wh-1' }) },
+      product: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'prod-wgc', sku: 'HIMALAYAFRPWGC600X600LDGREEN', name: 'HIMALAYA FRP WGC 600X600 LD GREEN', unit: 'SET', dispatchCategory: 'D1', productType: 'MANUFACTURING', isTrading: false, category: 'FRP COVERS' },
+        ]),
+      },
+      workOrder: {
+        findMany: jest.fn().mockResolvedValue([
+          { id: 'wo-731', salesOrderItemId: 'soi-wgc', quantity: 33, status: 'READY_FOR_DISPATCH', qcInspections: [] },
+        ]),
+        updateMany: woUpdateMany,
+      },
+      salesOrderAllocation: {
+        findMany: jest.fn().mockResolvedValue([]),
+        createMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      finishedGoods: {
+        findMany: jest.fn().mockResolvedValue([{ id: 'fg-1', productId: 'prod-wgc', availableQuantity: 33 }]),
+        update: jest.fn().mockResolvedValue({}),
+        updateMany: fgUpdateMany,
+      },
+      stockHistory: { create: jest.fn().mockResolvedValue({}) },
+      inventoryTransaction: { create: jest.fn().mockResolvedValue({}) },
+      user: { findUnique: jest.fn().mockResolvedValue({ id: 'u-1', dispatchCategory: 'D1', role: { code: 'DISPATCH_1' } }) },
+      dispatch: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: jest.fn().mockResolvedValue({ id: 'disp-1', dispatchNo: 'DISP - 2027 -0703', items: [{ salesOrderItemId: 'soi-wgc', quantity: 15 }] }),
+      },
+      salesInvoice: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        create: invoiceCreate,
+      },
+    };
+
+    const prismaMock: any = {
+      $transaction: jest.fn().mockImplementation(async (cb: any) => cb(txMock)),
+    };
+    const sequenceMock: any = { generateNextWithTx: jest.fn().mockResolvedValue('DISP - 2027 -0703') };
+    const workflowMock: any = { getInitialState: jest.fn().mockResolvedValue({ id: 'inv-ws-1' }) };
+    const creditMock: any = { checkCreditLimit: jest.fn().mockResolvedValue({ allowed: true }) };
+
+    const service = new DispatchService(prismaMock, workflowMock, creditMock, sequenceMock);
+    await service.createDispatch(
+      {
+        salesOrderId: 'HCPPL/2627/0720',
+        deliveryAddress: 'Jamnagar',
+        dispatchCategory: 'D1',
+        totalWeight: 10,
+        vehicleNumber: 'GJ01AB1234',
+        invoiceNumber: '1703',
+        items: [{ salesOrderItemId: 'soi-wgc', quantity: 15, productId: 'prod-wgc', workOrderIds: ['wo-731'] }],
+      } as any,
+      'u-1',
+    );
+
+    // Partial dispatch (15 of 33) must NOT stamp WorkOrder or FinishedGoods as DISPATCHED!
+    expect(woUpdateMany).not.toHaveBeenCalled();
+    expect(fgUpdateMany).not.toHaveBeenCalled();
+    expect(soUpdate).not.toHaveBeenCalled();
+    // Invoice must link to canonical so.id ('so-uuid-0720'), never the raw orderNumber string!
+    expect(invoiceCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ salesOrderId: 'so-uuid-0720' }),
+      }),
+    );
+  });
 });

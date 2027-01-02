@@ -816,106 +816,138 @@ export class DispatchService {
       workOrderIds?: string[];
     },
   ) {
-    const [queueItems, invoiceMeta, directSo] = await Promise.all([
+    const directSoSelect = {
+      id: true,
+      orderNumber: true,
+      status: true,
+      orderDate: true,
+      createdAt: true,
+      shippingAddress: true,
+      billingAddress: true,
+      freightAmount: true,
+      totalAmount: true,
+      requestedDeliveryDate: true,
+      remarks: true,
+      customer: {
+        select: {
+          id: true,
+          companyName: true,
+          contactPerson: true,
+          phone: true,
+          shippingAddress: true,
+          billingAddress: true,
+        },
+      },
+      salesExecutive: { select: { id: true, name: true, email: true } },
+      sourceQuotation: {
+        select: {
+          id: true,
+          quotationNumber: true,
+          lead: {
+            select: {
+              companyName: true,
+              groupName: true,
+              projectName: true,
+              contactPerson: true,
+              address: true,
+            },
+          },
+        },
+      },
+      items: {
+        select: {
+          id: true,
+          productId: true,
+          productNameSnapshot: true,
+          productCodeSnapshot: true,
+          orderedQuantity: true,
+          unit: true,
+          unitPrice: true,
+          product: {
+            select: {
+              id: true,
+              name: true,
+              sku: true,
+              publicId: true,
+              category: true,
+              productType: true,
+              dispatchCategory: true,
+              unit: true,
+              isTrading: true,
+              weight: true,
+              coverUnitWeight: true,
+              coversPerSet: true,
+              frameUnitWeight: true,
+              framesPerSet: true,
+            },
+          },
+          workOrders: {
+            select: {
+              id: true,
+              workOrderNumber: true,
+              status: true,
+              productionStatus: true,
+              quantity: true,
+              sentToDispatchAt: true,
+              dispatchedAt: true,
+            },
+          },
+          dispatchItems: {
+            select: {
+              quantity: true,
+              dispatch: { select: { id: true, status: true } },
+            },
+          },
+        },
+      },
+    };
+
+    const requestedWoIds = [
+      ...(params.workOrderId ? [params.workOrderId] : []),
+      ...(params.workOrderIds || []),
+    ].filter(Boolean);
+
+    const [queueItems, invoiceMeta, directSoByOrder] = await Promise.all([
       this.getDispatchQueue(userId, role, companyId, params.category),
       this.getNextInvoiceNumber().catch(() => ({ nextInvoiceNumber: '', existingInvoices: [] })),
       params.salesOrderId || params.orderNumber
         ? this.prisma.salesOrder.findFirst({
             where: {
               deletedAt: null,
+              ...(companyId ? { customer: { companyId } } : {}),
               OR: [
                 ...(params.salesOrderId ? [{ id: params.salesOrderId }, { orderNumber: { equals: params.salesOrderId, mode: 'insensitive' as any } }] : []),
                 ...(params.orderNumber ? [{ orderNumber: { equals: params.orderNumber, mode: 'insensitive' as any } }] : []),
               ],
             },
-            select: {
-              id: true,
-              orderNumber: true,
-              status: true,
-              orderDate: true,
-              createdAt: true,
-              shippingAddress: true,
-              billingAddress: true,
-              freightAmount: true,
-              totalAmount: true,
-              requestedDeliveryDate: true,
-              remarks: true,
-              customer: {
-                select: {
-                  id: true,
-                  companyName: true,
-                  contactPerson: true,
-                  phone: true,
-                  shippingAddress: true,
-                  billingAddress: true,
-                },
-              },
-              salesExecutive: { select: { id: true, name: true, email: true } },
-              sourceQuotation: {
-                select: {
-                  id: true,
-                  quotationNumber: true,
-                  lead: {
-                    select: {
-                      companyName: true,
-                      groupName: true,
-                      projectName: true,
-                      contactPerson: true,
-                      address: true,
-                    },
-                  },
-                },
-              },
-              items: {
-                select: {
-                  id: true,
-                  productId: true,
-                  productNameSnapshot: true,
-                  productCodeSnapshot: true,
-                  orderedQuantity: true,
-                  unit: true,
-                  unitPrice: true,
-                  product: {
-                    select: {
-                      id: true,
-                      name: true,
-                      sku: true,
-                      publicId: true,
-                      category: true,
-                      productType: true,
-                      dispatchCategory: true,
-                      unit: true,
-                      isTrading: true,
-                      weight: true,
-                      coverUnitWeight: true,
-                      coversPerSet: true,
-                      frameUnitWeight: true,
-                      framesPerSet: true,
-                    },
-                  },
-                  workOrders: {
-                    select: {
-                      id: true,
-                      workOrderNumber: true,
-                      status: true,
-                      productionStatus: true,
-                      quantity: true,
-                      sentToDispatchAt: true,
-                      dispatchedAt: true,
-                    },
-                  },
-                  dispatchItems: {
-                    select: {
-                      quantity: true,
-                      dispatch: { select: { id: true, status: true } },
-                    },
-                  },
-                },
-              },
-            },
+            select: directSoSelect,
           })
         : Promise.resolve(null),
     ]);
+
+    let directSo = directSoByOrder;
+    if (!directSo && requestedWoIds.length > 0 && this.prisma.workOrder?.findFirst) {
+      const woMatch = await this.prisma.workOrder.findFirst({
+        where: { id: { in: requestedWoIds } },
+        select: {
+          salesOrderItem: { select: { salesOrderId: true } },
+          productionPlan: { select: { salesOrderId: true } },
+        },
+      });
+      const resolvedSoId =
+        woMatch?.salesOrderItem?.salesOrderId ||
+        woMatch?.productionPlan?.salesOrderId;
+      if (resolvedSoId) {
+        directSo = await this.prisma.salesOrder.findFirst({
+          where: {
+            id: resolvedSoId,
+            deletedAt: null,
+            ...(companyId ? { customer: { companyId } } : {}),
+          },
+          select: directSoSelect,
+        });
+      }
+    }
 
     const queueArray = Array.isArray(queueItems) ? queueItems : (queueItems as any)?.data || [];
     return {
@@ -1266,6 +1298,7 @@ export class DispatchService {
           allocsBySoItemId.set(alloc.salesOrderItemId, list);
         }
 
+        const fullyDispatchedSoItemIds = new Set<string>();
         for (const item of dto.items) {
           let soItem = soItemsMap.get(item.salesOrderItemId);
           if (!soItem && item.productId) {
@@ -1286,11 +1319,13 @@ export class DispatchService {
               `Order item ${item.salesOrderItemId} does not belong to this order`,
             );
           }
+          // Canonicalize salesOrderItemId so downstream dispatch/allocation writes always use exact DB ID
+          item.salesOrderItemId = soItem.id;
 
           const validDispatchItems = (soItem.dispatchItems || []).filter(
             (di: any) =>
               !di.dispatch ||
-              !['CANCELLED', 'REJECTED'].includes(di.dispatch.status),
+              !['DISPATCH_DRAFT', 'CANCELLED', 'REJECTED'].includes(di.dispatch.status),
           );
           const alreadyDispatched = validDispatchItems.reduce(
             (sum: number, di: any) => sum + Number(di.quantity || 0),
@@ -1319,6 +1354,10 @@ export class DispatchService {
             throw new BadRequestException(
               `Requested dispatch quantity (${requestedQty}) exceeds remaining order quantity (${remainingOrderQty}) for ${soItem.productNameSnapshot || soItem.id}`,
             );
+          }
+
+          if (alreadyDispatched + requestedQty >= Number(soItem.orderedQuantity || 0)) {
+            fullyDispatchedSoItemIds.add(soItem.id);
           }
 
           // 2. Validate against QC approved quantity (using pre-fetched map)
@@ -1707,12 +1746,16 @@ export class DispatchService {
           include: { items: true },
         });
 
-        // Batch update WorkOrder & FinishedGoods statuses to DISPATCHED
+        // Batch update WorkOrder & FinishedGoods statuses to DISPATCHED ONLY for fully dispatched items
+        // (partially dispatched items keep WorkOrder READY_FOR_DISPATCH with dispatchedAt=null so remaining units stay in queue)
+        const fullyDispatchedItems = dto.items.filter((it) =>
+          fullyDispatchedSoItemIds.has(it.salesOrderItemId),
+        );
         const allTargetWoIds = Array.from(
-          new Set(dto.items.flatMap((it) => it.workOrderIds || []).filter(Boolean)),
+          new Set(fullyDispatchedItems.flatMap((it) => it.workOrderIds || []).filter(Boolean)),
         );
         const allTargetSoItemIds = Array.from(
-          new Set(dto.items.map((it) => it.salesOrderItemId).filter(Boolean)),
+          new Set(fullyDispatchedItems.map((it) => it.salesOrderItemId).filter(Boolean)),
         );
         const woOrConditions: any[] = [];
         if (allTargetWoIds.length > 0) woOrConditions.push({ id: { in: allTargetWoIds } });
@@ -1729,7 +1772,7 @@ export class DispatchService {
         const woIdsToUpdate = wosToDispatch.map((w) => w.id);
         const targetProductIds = Array.from(
           new Set(
-            dto.items
+            fullyDispatchedItems
               .map((it) => it.productId || soItemsMap.get(it.salesOrderItemId)?.productId)
               .filter(Boolean) as string[],
           ),
@@ -1788,7 +1831,7 @@ export class DispatchService {
         await tx.salesInvoice.create({
           data: {
             invoiceNumber,
-            salesOrderId: dto.salesOrderId,
+            salesOrderId: so.id,
             dispatchId: dispatch.id,
             status: 'DRAFT',
             workflowStateId: initialInvoiceState.id,
@@ -1823,7 +1866,7 @@ export class DispatchService {
         if (soWithItems && Array.isArray(soWithItems.items) && soWithItems.items.length > 0) {
           allItemsFulfilled = soWithItems.items.every((si) => {
             const totalDispatched = (si.dispatchItems || [])
-              .filter((di: any) => !di.dispatch || !['CANCELLED', 'REJECTED'].includes(di.dispatch.status))
+              .filter((di: any) => !di.dispatch || !['DISPATCH_DRAFT', 'CANCELLED', 'REJECTED'].includes(di.dispatch.status))
               .reduce((sum: number, di: any) => sum + Number(di.quantity || 0), 0);
             return totalDispatched >= Number(si.orderedQuantity || 0);
           });
@@ -1831,7 +1874,7 @@ export class DispatchService {
 
         if (allItemsFulfilled) {
           await tx.salesOrder.update({
-            where: { id: dto.salesOrderId },
+            where: { id: so.id },
             data: { status: 'COMPLETED' },
           });
         }

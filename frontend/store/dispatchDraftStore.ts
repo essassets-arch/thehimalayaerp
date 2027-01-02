@@ -374,11 +374,28 @@ export const useDispatchDraftStore = create<DispatchDraftState>()(
       initializeContext: (params) => {
         const state = get();
         const updates: Partial<DispatchDraftState> = {};
-        if (params.salesOrderId && params.salesOrderId !== state.salesOrderId) {
-          updates.salesOrderId = params.salesOrderId;
-          // Clear previous order's invoice number so new order starts clean for manual entry
+        const isSwitchingOrder =
+          Boolean(params.salesOrderId && state.salesOrderId && params.salesOrderId !== state.salesOrderId) ||
+          Boolean(!params.salesOrderId && params.orderNumber && state.orderNumber && params.orderNumber !== state.orderNumber);
+
+        if (isSwitchingOrder) {
+          // Clear previous order's item selection & order-specific fields so stale IDs never hide/block the new order
+          updates.selectedIds = [];
+          updates.dispatchQuantities = {};
           updates.invoiceNumber = params.invoiceNumber || "";
           updates.challanNumber = "";
+          updates.userEditedFreight = false;
+          updates.actualFreightPaidAmount = 0;
+          updates.deliveryAddress = params.deliveryAddress || "";
+        }
+
+        if (params.salesOrderId && params.salesOrderId !== state.salesOrderId) {
+          updates.salesOrderId = params.salesOrderId;
+          if (!isSwitchingOrder) {
+            // Clear previous order's invoice number so new order starts clean for manual entry
+            updates.invoiceNumber = params.invoiceNumber || "";
+            updates.challanNumber = "";
+          }
         } else if (params.invoiceNumber && !state.invoiceNumber) {
           updates.invoiceNumber = params.invoiceNumber;
         }
@@ -391,7 +408,7 @@ export const useDispatchDraftStore = create<DispatchDraftState>()(
         if (params.workOrderId && params.workOrderId !== state.workOrderId) {
           updates.workOrderId = params.workOrderId;
         }
-        if (params.deliveryAddress && !state.deliveryAddress) {
+        if (params.deliveryAddress && !state.deliveryAddress && !isSwitchingOrder) {
           updates.deliveryAddress = params.deliveryAddress;
         }
         if (Object.keys(updates).length > 0) {

@@ -1217,14 +1217,16 @@ export default function DispatchOrdersPage() {
             workOrderNumber: qItem.workOrderNumber || qOrder.workOrderNumber,
             productionPlanNumber: qItem.productionPlanNumber || qOrder.productionPlanNumber,
             productId: qItem.productId,
-            dispatchCategory: (isDispatch2 || currentCategory === "D2" || isTradingProduct(qItem, productsMap) ? "D2" : null) ||
-              qItem.dispatchCategory ||
-              qItem.dispatch_category ||
-              qItem.product?.dispatchCategory ||
-              qItem.product?.dispatch_category ||
-              productsMap.get(qItem.productId || "")?.dispatchCategory ||
-              productsMap.get(qItem.productId || "")?.dispatch_category ||
-              (isTradingProduct(qItem, productsMap) ? "D2" : "D1"),
+            dispatchCategory: isItemTrading
+              ? "D2"
+              : (normalizeDispatchCategory(
+                  qItem.dispatchCategory ||
+                  qItem.dispatch_category ||
+                  qItem.product?.dispatchCategory ||
+                  qItem.product?.dispatch_category ||
+                  productsMap.get(qItem.productId || "")?.dispatchCategory ||
+                  productsMap.get(qItem.productId || "")?.dispatch_category
+                ) || (isDispatch2 || currentCategory === "D2" ? "D2" : "D1")),
           });
         });
       });
@@ -1936,7 +1938,7 @@ export default function DispatchOrdersPage() {
   // Tab 1: Fresh Pending Orders (0% Dispatched, awaiting initial dispatch)
   const groupedPendingOrders = useMemo(() => {
     return allGroupedOrders.filter((group) => {
-      const isPartial = group.isPartiallyDispatched || (group.totalDispatchedQty > 0);
+      const isPartial = group.isPartiallyDispatched || ((group.totalDispatchedQty ?? 0) > 0);
       return !isPartial && group.totalQty > 0;
     });
   }, [allGroupedOrders]);
@@ -1944,7 +1946,7 @@ export default function DispatchOrdersPage() {
   // Tab 2: Remaining Orders (Partially Dispatched orders with remaining quantity to fulfill)
   const groupedRemainingOrders = useMemo(() => {
     return allGroupedOrders.filter((group) => {
-      const isPartial = group.isPartiallyDispatched || (group.totalDispatchedQty > 0);
+      const isPartial = group.isPartiallyDispatched || ((group.totalDispatchedQty ?? 0) > 0);
       return isPartial && group.totalQty > 0;
     });
   }, [allGroupedOrders]);

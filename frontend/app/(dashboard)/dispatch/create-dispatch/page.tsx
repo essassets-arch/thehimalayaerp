@@ -90,7 +90,19 @@ function normalizeKey(str?: string | null): string {
 
 function cleanWorkOrderId(str?: string | null): string {
   if (!str) return "";
-  return String(str).replace(/^(wo-|fg-|so-wo-|alloc-|fallback-)/i, "").toLowerCase();
+  return String(str).replace(/^(?:(?:wo|fg|so-wo|alloc|fallback)-)+/i, "").toLowerCase();
+}
+
+function normalizeDispatchCategory(cat?: string | null): "D1" | "D2" | null {
+  if (!cat) return null;
+  const s = String(cat).trim().toUpperCase();
+  if (["D1", "DISPATCH 1", "DISPATCH_1", "CATEGORY 1", "CATEGORY_1", "CAT 1", "CAT_1", "1"].includes(s)) {
+    return "D1";
+  }
+  if (["D2", "DISPATCH 2", "DISPATCH_2", "CATEGORY 2", "CATEGORY_2", "CAT 2", "CAT_2", "2"].includes(s)) {
+    return "D2";
+  }
+  return null;
 }
 
 export interface DispatchDraft {
@@ -479,8 +491,13 @@ function isTradingProduct(item: any, productsMap?: Map<string, any>): boolean {
   const pType = String(item.productType || item.product_type || item.product?.productType || item.product?.product_type || "").toUpperCase();
   if (pType === "TRADING" || item.isTrading === true || item.product?.isTrading === true) return true;
   
-  const dCat = String(item.dispatchCategory || item.dispatch_category || item.product?.dispatchCategory || item.product?.dispatch_category || "").toUpperCase();
-  if (dCat === "D2" || dCat === "DISPATCH 2" || dCat === "DISPATCH_2" || dCat.includes("CAT 2") || dCat.includes("CATEGORY 2") || dCat === "2") return true;
+  const rawDCat = item.dispatchCategory || item.dispatch_category || item.product?.dispatchCategory || item.product?.dispatch_category;
+  const normDCat = normalizeDispatchCategory(rawDCat);
+  if (normDCat === "D2") return true;
+  // Respect explicit backend classification for D1 manufacturing items
+  if (normDCat === "D1" && (item.isTrading === false || item.product?.isTrading === false || pType === "MANUFACTURING")) {
+    return false;
+  }
 
   const cat = String(item.category || item.product_family || item.product?.category || item.product?.product_family || "").toLowerCase();
   if (cat.includes("trading") || cat.includes("rcc pipe") || cat.includes("frc cover") || cat.includes("coverblock") || cat.includes("cover block") || cat.includes("moulded") || cat.includes("others")) return true;
@@ -567,7 +584,7 @@ function isTradingProduct(item: any, productsMap?: Map<string, any>): boolean {
     ) return true;
   }
 
-  if (pType === "MANUFACTURING" && (dCat === "D1" || !dCat)) return false;
+  if (pType === "MANUFACTURING" && (normDCat === "D1" || !normDCat)) return false;
   if (cat.includes("frp covers") || cat.includes("frp gratings") || cat.includes("manufacturing")) return false;
 
   return false;
@@ -583,15 +600,12 @@ function availableQuantity(workOrder: WorkOrder): number {
   }
 
   const st = String(workOrder.status || "").toUpperCase();
-  const prodSt = String((workOrder as any).productionStatus || "").toUpperCase();
   const isFulfilled =
+    Boolean((workOrder as any).dispatchedAt) ||
     st === "DISPATCHED" ||
     st === "DELIVERED" ||
     st === "SHIPPED" ||
-    st === "CLOSED" ||
-    prodSt === "DISPATCHED" ||
-    prodSt === "DELIVERED" ||
-    prodSt === "SHIPPED";
+    st === "CLOSED";
 
   if (isFulfilled) {
     return 0;
@@ -789,8 +803,9 @@ export default function CreateDispatchPage() {
 
       const ctx = await backendFetch<any>(
         `/api/backend/logistics/dispatches/create-context?${params.toString()}`,
-        { cacheTtlMs: 15000 }
+        { cacheTtlMs: 0 }
       ).catch(() => null);
+      const hasAuthoritativeCtx = Boolean(ctx && (ctx.directSalesOrder || Array.isArray(ctx.queue)));
 
       const rawReady: any[] = [];
       const rawHistory: any[] = [];
@@ -900,8 +915,8 @@ export default function CreateDispatchPage() {
         }
       });
 
-      // Synchronize client-side trackers if present
-      if (typeof window !== "undefined") {
+      // Only fall back to client-side tracker when backend create-context is unavailable
+      if (!hasAuthoritativeCtx && typeof window !== "undefined") {
         try {
           const rawTracker = localStorage.getItem("himalaya_dispatched_items_tracker");
           if (rawTracker) {
@@ -919,14 +934,18 @@ export default function CreateDispatchPage() {
         } catch {}
       }
 
-      // Check sessionStorage for authoritative remaining quantities passed from /dispatch/orders
+      // Check sessionStorage for items passed from /dispatch/orders ONLY if they match this exact order
       const sessionOrderItems: any[] = [];
       if (typeof window !== "undefined") {
         try {
           const rawSessionGroup = sessionStorage.getItem("himalaya_current_dispatch_group");
           if (rawSessionGroup) {
             const parsed = JSON.parse(rawSessionGroup);
-            if (Array.isArray(parsed?.items)) {
+            const groupMatchesCurrentOrder =
+              (!salesOrderId && !orderNumber) ||
+              (salesOrderId && parsed?.salesOrderId && String(parsed.salesOrderId).toLowerCase() === String(salesOrderId).toLowerCase()) ||
+              (orderNumber && parsed?.orderNumber && normalizeKey(parsed.orderNumber) === normalizeKey(orderNumber));
+            if (groupMatchesCurrentOrder && Array.isArray(parsed?.items)) {
               sessionOrderItems.push(...parsed.items);
             }
           }
@@ -1189,72 +1208,147 @@ export default function CreateDispatchPage() {
         const soKey = (qOrder.salesOrderId || qOrder.orderNo || qOrder.orderId || "").toLowerCase();
         const matchedSo = salesOrdersMap.get(soKey) || salesOrdersMap.get(normalizeKey(qOrder.orderNo || qOrder.orderId));
         const customer = matchedSo?.customer || qOrder.customer;
-        const address = formatAddress(qOrder, customer, matchedSo, deliveryAddressParam || undefined);
+        const address = formatAddress(matchedSo || qOrder, customer, qOrder, deliveryAddressParam || undefined);
         const items = Array.isArray(qOrder.items) ? qOrder.items : [];
 
         items.forEach((qItem: any) => {
-          const qty = Number(qItem.approvedQuantity ?? qItem.dispatchableQuantity ?? qItem.reservedQuantity ?? 1);
-          const qKey = `alloc-${qItem.allocationId || qItem.id || qItem.workOrderId || Math.random()}`;
-          if (qItem.salesOrderItemId && seenWorkOrderKeys.has(String(qItem.salesOrderItemId).toLowerCase())) return;
-
-          const fromActiveDispatches =
-            (qItem.salesOrderItemId ? dispatchedBySalesOrderItem.get(String(qItem.salesOrderItemId).toLowerCase()) : 0) ||
-            0;
-          let remaining = Math.max(0, qty - fromActiveDispatches);
-
-          const qItemIdKey = String(qItem.salesOrderItemId || qItem.id || "").toLowerCase();
-          const prodIdKey = String(qItem.productId || "").toLowerCase();
-          const sessionMatch = sessionOrderItems.find((si: any) =>
-            (qItemIdKey && (String(si.salesOrderItemId).toLowerCase() === qItemIdKey || String(si.id).toLowerCase() === qItemIdKey)) ||
-            (prodIdKey && String(si.productId).toLowerCase() === prodIdKey)
+          const matchedSoItems: any[] = Array.isArray(matchedSo?.items)
+            ? matchedSo.items
+            : Array.isArray(matchedSo?.orderItems)
+              ? matchedSo.orderItems
+              : [];
+          const matchedSoItem = matchedSoItems.find(
+            (si: any) =>
+              (qItem.salesOrderItemId && String(si.id).toLowerCase() === String(qItem.salesOrderItemId).toLowerCase()) ||
+              (qItem.productId && String(si.productId).toLowerCase() === String(qItem.productId).toLowerCase())
           );
-          if (sessionMatch && sessionMatch.remainingQuantity !== undefined) {
-            remaining = Number(sessionMatch.remainingQuantity);
-          } else if (urlItemRemainingMap[qItemIdKey] !== undefined) {
-            remaining = Number(urlItemRemainingMap[qItemIdKey]);
-          } else if (urlItemRemainingMap[prodIdKey] !== undefined) {
-            remaining = Number(urlItemRemainingMap[prodIdKey]);
-          }
-
-          const prodObj = productsMap.get(qItem.productId || "");
-          const dCat = isTradingProduct(qItem, productsMap) ? "D2" : (prodObj?.dispatchCategory || "D2");
 
           const resolvedQItemId =
             qItem.salesOrderItemId ||
-            (matchedSo?.items?.find((si: any) => si.id === qItem.salesOrderItemId || (qItem.productId && si.productId === qItem.productId))?.id) ||
-            (matchedSo?.items?.length === 1 ? matchedSo.items[0].id : null) ||
+            matchedSoItem?.id ||
+            (matchedSoItems.length === 1 ? matchedSoItems[0].id : null) ||
             qItem.id ||
-            qKey;
+            `alloc-${qItem.allocationId || qItem.workOrderId || Math.random()}`;
+
+          if (resolvedQItemId && seenWorkOrderKeys.has(String(resolvedQItemId).toLowerCase())) return;
+          if (qItem.workOrderId && seenWorkOrderKeys.has(String(qItem.workOrderId).toLowerCase())) return;
+
+          const qKey = qItem.workOrderId
+            ? `wo-${qItem.workOrderId}`
+            : `alloc-${qItem.allocationId || resolvedQItemId || Math.random()}`;
+
+          seenWorkOrderKeys.add(qKey.toLowerCase());
+          if (resolvedQItemId) seenWorkOrderKeys.add(String(resolvedQItemId).toLowerCase());
+          if (qItem.workOrderId) seenWorkOrderKeys.add(String(qItem.workOrderId).toLowerCase());
+
+          const ordered = Number(
+            qItem.orderedQuantity ??
+            matchedSoItem?.orderedQuantity ??
+            qItem.approvedQuantity ??
+            qItem.dispatchableQuantity ??
+            qItem.reservedQuantity ??
+            1
+          );
+          const fromMatchedDispatchItems = Array.isArray(matchedSoItem?.dispatchItems)
+            ? matchedSoItem.dispatchItems
+                .filter((d: any) => !d.dispatch || isDispatchedStatus(d.dispatch.status))
+                .reduce((sum: number, d: any) => sum + Number(d.quantity || 0), 0)
+            : 0;
+          const serverDispatched =
+            qItem.dispatchedQuantity !== undefined && qItem.dispatchedQuantity !== null
+              ? Number(qItem.dispatchedQuantity)
+              : null;
+          const fromActiveDispatches = Math.max(
+            serverDispatched ?? 0,
+            fromMatchedDispatchItems,
+            (resolvedQItemId ? dispatchedBySalesOrderItem.get(String(resolvedQItemId).toLowerCase()) : 0) || 0
+          );
+
+          let remaining =
+            qItem.remainingQuantity !== undefined && qItem.remainingQuantity !== null
+              ? Math.max(0, Number(qItem.remainingQuantity))
+              : Math.max(0, ordered - fromActiveDispatches);
+
+          // Respect live DB remaining quantity from matchedSoItem if dispatchItems show fewer remaining
+          if (matchedSoItem && Array.isArray(matchedSoItem.dispatchItems)) {
+            const dbRemaining = Math.max(0, Number(matchedSoItem.orderedQuantity ?? ordered) - fromMatchedDispatchItems);
+            remaining = Math.min(remaining, dbRemaining);
+          }
+
+          if (!hasAuthoritativeCtx) {
+            const qItemIdKey = String(resolvedQItemId || "").toLowerCase();
+            const prodIdKey = String(qItem.productId || "").toLowerCase();
+            const sessionMatch = sessionOrderItems.find((si: any) =>
+              (qItemIdKey && (String(si.salesOrderItemId).toLowerCase() === qItemIdKey || String(si.id).toLowerCase() === qItemIdKey)) ||
+              (prodIdKey && String(si.productId).toLowerCase() === prodIdKey)
+            );
+            if (sessionMatch && sessionMatch.remainingQuantity !== undefined) {
+              remaining = Number(sessionMatch.remainingQuantity);
+            } else if (urlItemRemainingMap[qItemIdKey] !== undefined) {
+              remaining = Number(urlItemRemainingMap[qItemIdKey]);
+            } else if (urlItemRemainingMap[prodIdKey] !== undefined) {
+              remaining = Number(urlItemRemainingMap[prodIdKey]);
+            }
+          }
+
+          const prodObj = matchedSoItem?.product || productsMap.get(qItem.productId || "");
+          const resolvedSku = qItem.productCode || qItem.sku || prodObj?.sku || matchedSoItem?.productCodeSnapshot || "";
+          const explicitCat = normalizeDispatchCategory(
+            qItem.dispatchCategory ||
+            qItem.dispatch_category ||
+            qOrder.dispatchCategory ||
+            prodObj?.dispatchCategory ||
+            prodObj?.dispatch_category
+          );
+          const itemIsTrading =
+            qItem.isTrading === true ||
+            explicitCat === "D2" ||
+            String(qItem.productType || prodObj?.productType || "").toUpperCase() === "TRADING" ||
+            (qItem.isTrading !== false &&
+              explicitCat !== "D1" &&
+              isTradingProduct({ ...qItem, product: prodObj }, productsMap));
+          const dCat: "D1" | "D2" = explicitCat || (itemIsTrading ? "D2" : (isDispatch2 ? "D2" : "D1"));
 
           list.push({
             id: qKey,
-            workOrderNumber: qOrder.orderNo || qOrder.orderId || "SO-DIRECT",
+            workOrderId: qItem.workOrderId || undefined,
+            workOrderNumber: qItem.workOrderNumber || qOrder.workOrderNumber || qOrder.orderNo || qOrder.orderId || "SO-DIRECT",
+            fromQueue: true,
             quantity: remaining,
-            orderedQuantity: qty,
+            orderedQuantity: ordered,
             dispatchedQuantity: fromActiveDispatches,
             remainingQuantity: remaining,
             status: "READY_FOR_DISPATCH",
             salesOrderItemId: resolvedQItemId,
+            productSku: resolvedSku,
             productionPlan: {
               id: `pp-${qOrder.salesOrderId || matchedSo?.id || 'queue'}`,
               salesOrder: {
                 id: qOrder.salesOrderId || matchedSo?.id || qItem.id,
-                orderNumber: qOrder.orderNo || qOrder.orderId || "SO-DIRECT",
-                freightAmount: matchedSo?.freightAmount,
+                orderNumber: qOrder.orderNo || qOrder.orderId || matchedSo?.orderNumber || "SO-DIRECT",
+                requestedDeliveryDate: matchedSo?.requestedDeliveryDate || qOrder.requestedDeliveryDate,
+                freightAmount: matchedSo?.freightAmount ?? qOrder.freightAmount,
+                sourceQuotation: matchedSo?.sourceQuotation,
                 shippingAddress: address,
                 customer: customer || { id: "cust", companyName: resolveCustomerName(qOrder, matchedSo, customer) },
               },
             },
             salesOrderItem: {
               id: resolvedQItemId,
-              productId: qItem.productId || "",
-              productNameSnapshot: qItem.productName || "Direct Dispatch Item",
-              orderedQuantity: qty,
-              unitPrice: Number(qItem.unitPrice || 0),
-              product: { ...prodObj, dispatchCategory: dCat },
+              productId: qItem.productId || matchedSoItem?.productId || "",
+              productNameSnapshot: qItem.productName || matchedSoItem?.productNameSnapshot || prodObj?.name || "Direct Dispatch Item",
+              orderedQuantity: ordered,
+              unitPrice: Number(qItem.unitPrice ?? matchedSoItem?.unitPrice ?? 0),
+              product: {
+                ...(prodObj || {}),
+                sku: resolvedSku,
+                dispatchCategory: dCat,
+                isTrading: itemIsTrading,
+                productType: qItem.productType || prodObj?.productType || (itemIsTrading ? "TRADING" : "MANUFACTURING"),
+              },
             },
             qcInspections: [{ approvedQuantity: remaining, approvedAt: new Date().toISOString(), createdAt: new Date().toISOString() }],
-          });
+          } as any);
         });
       });
 
@@ -1273,7 +1367,9 @@ export default function CreateDispatchPage() {
           const isItemDispatched = isSoDispatched || itemSt === "DELIVERED" || itemSt === "DISPATCHED" || itemSt === "SHIPPED";
 
           const fromDispatchItems = Array.isArray(item.dispatchItems)
-            ? item.dispatchItems.reduce((sum: number, d: any) => sum + Number(d.quantity || 0), 0)
+            ? item.dispatchItems
+                .filter((d: any) => !d.dispatch || isDispatchedStatus(d.dispatch.status))
+                .reduce((sum: number, d: any) => sum + Number(d.quantity || 0), 0)
             : 0;
           const fromDispatches =
             (item.id ? dispatchedBySalesOrderItem.get(String(item.id).toLowerCase()) : 0) ||
@@ -1291,26 +1387,29 @@ export default function CreateDispatchPage() {
           const alreadyDispatched = Math.max(fromDispatchItems, fromDispatches, directAlreadyDispatched, isItemDispatched ? totalOrdered : 0);
           let remaining = Math.max(0, totalOrdered - alreadyDispatched);
 
-          const soItemIdKey = String(item.id || "").toLowerCase();
-          const prodIdKey = String(item.productId || "").toLowerCase();
-          const prodSkuKey = String(item.product?.sku || item.productCode || "").toLowerCase();
+          // Only apply session/URL remaining fallback if we don't have authoritative dispatchItems from directSalesOrder
+          if (!Array.isArray(item.dispatchItems)) {
+            const soItemIdKey = String(item.id || "").toLowerCase();
+            const prodIdKey = String(item.productId || "").toLowerCase();
+            const prodSkuKey = String(item.product?.sku || item.productCode || "").toLowerCase();
 
-          const sessionMatch = sessionOrderItems.find((si: any) =>
-            (soItemIdKey && (String(si.salesOrderItemId).toLowerCase() === soItemIdKey || String(si.id).toLowerCase() === soItemIdKey)) ||
-            (prodIdKey && String(si.productId).toLowerCase() === prodIdKey) ||
-            (prodSkuKey && String(si.productSku).toLowerCase() === prodSkuKey)
-          );
+            const sessionMatch = sessionOrderItems.find((si: any) =>
+              (soItemIdKey && (String(si.salesOrderItemId).toLowerCase() === soItemIdKey || String(si.id).toLowerCase() === soItemIdKey)) ||
+              (prodIdKey && String(si.productId).toLowerCase() === prodIdKey) ||
+              (prodSkuKey && String(si.productSku).toLowerCase() === prodSkuKey)
+            );
 
-          if (sessionMatch && sessionMatch.remainingQuantity !== undefined) {
-            remaining = Number(sessionMatch.remainingQuantity);
-          } else if (urlItemRemainingMap[soItemIdKey] !== undefined) {
-            remaining = Number(urlItemRemainingMap[soItemIdKey]);
-          } else if (urlItemRemainingMap[prodIdKey] !== undefined) {
-            remaining = Number(urlItemRemainingMap[prodIdKey]);
-          } else if (urlItemRemainingMap[prodSkuKey] !== undefined) {
-            remaining = Number(urlItemRemainingMap[prodSkuKey]);
-          } else if (remainingQtyParam && items.length === 1) {
-            remaining = Number(remainingQtyParam);
+            if (sessionMatch && sessionMatch.remainingQuantity !== undefined) {
+              remaining = Number(sessionMatch.remainingQuantity);
+            } else if (urlItemRemainingMap[soItemIdKey] !== undefined) {
+              remaining = Number(urlItemRemainingMap[soItemIdKey]);
+            } else if (urlItemRemainingMap[prodIdKey] !== undefined) {
+              remaining = Number(urlItemRemainingMap[prodIdKey]);
+            } else if (urlItemRemainingMap[prodSkuKey] !== undefined) {
+              remaining = Number(urlItemRemainingMap[prodSkuKey]);
+            } else if (remainingQtyParam && items.length === 1) {
+              remaining = Number(remainingQtyParam);
+            }
           }
 
           const alreadyExists = list.some(
@@ -1322,11 +1421,28 @@ export default function CreateDispatchPage() {
           if (alreadyExists) return;
 
           const prodObj = item.product || productsMap.get(item.productId) || productsMap.get(item.product?.id);
-          const dCat = isTradingProduct(item, productsMap) ? "D2" : (prodObj?.dispatchCategory || "D1");
+          const explicitCat = normalizeDispatchCategory(
+            item.dispatchCategory ||
+            prodObj?.dispatchCategory ||
+            so.dispatchCategory
+          );
+          const itemIsTrading =
+            prodObj?.isTrading === true ||
+            explicitCat === "D2" ||
+            String(prodObj?.productType || "").toUpperCase() === "TRADING" ||
+            (prodObj?.isTrading !== false &&
+              explicitCat !== "D1" &&
+              isTradingProduct(item, productsMap));
+          const dCat: "D1" | "D2" = explicitCat || (itemIsTrading ? "D2" : "D1");
+
+          const activeWo = Array.isArray(item.workOrders)
+            ? (item.workOrders.find((w: any) => String(w.status || "").toUpperCase() !== "DISPATCHED" && !w.dispatchedAt) || item.workOrders[0])
+            : undefined;
 
           list.push({
             id: `so-wo-${so.id}-${item.id || idx}`,
-            workOrderNumber: so.orderNumber || so.orderNo || so.orderId || "SO-DISPATCH",
+            workOrderId: activeWo?.id || undefined,
+            workOrderNumber: activeWo?.workOrderNumber || so.orderNumber || so.orderNo || so.orderId || "SO-DISPATCH",
             quantity: remaining,
             orderedQuantity: totalOrdered,
             dispatchedQuantity: alreadyDispatched,
@@ -1338,7 +1454,9 @@ export default function CreateDispatchPage() {
               salesOrder: {
                 id: so.id,
                 orderNumber: so.orderNumber || so.orderId || so.orderNo || "N/A",
+                requestedDeliveryDate: so.requestedDeliveryDate,
                 freightAmount: so.freightAmount,
+                sourceQuotation: so.sourceQuotation,
                 shippingAddress: address,
                 customer: customer || { id: so.customerId || "cust", companyName: resolveCustomerName(so, customer) },
               },
@@ -1349,10 +1467,14 @@ export default function CreateDispatchPage() {
               productNameSnapshot: item.productName || item.productNameSnapshot || item.name || "Product Cargo",
               orderedQuantity: totalOrdered,
               unitPrice: Number(item.unitPrice || 0),
-              product: { ...prodObj, dispatchCategory: dCat },
+              product: {
+                ...(prodObj || {}),
+                dispatchCategory: dCat,
+                isTrading: itemIsTrading,
+              },
             },
             qcInspections: [{ approvedQuantity: remaining, approvedAt: new Date().toISOString(), createdAt: new Date().toISOString() }],
-          });
+          } as any);
         });
       });
 
@@ -1419,13 +1541,16 @@ export default function CreateDispatchPage() {
 
       return list;
     },
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
   });
 
   const basePath = isDispatch2 ? "/dispatch-2" : "/dispatch";
   const userDispatchCat = isDispatch2 ? "D2" : "D1";
 
   const filteredWorkOrders = React.useMemo(() => {
-    // 1. If a specific salesOrderId or orderNumber was requested, strictly show ALL items belonging to that sales order
+    // 1. If a specific salesOrderId or orderNumber was requested, strictly show ALL pending items belonging to that sales order
     if (salesOrderId || orderNumber) {
       const targetedList = workOrders.filter((wo) => {
         const woSoId = wo.productionPlan?.salesOrder?.id || (wo as any).salesOrderId || (wo as any).salesOrder?.id;
@@ -1463,8 +1588,25 @@ export default function CreateDispatchPage() {
 
       if (targetedList.length > 0) {
         const categoryFiltered = targetedList.filter((wo) => {
-          const isTrading = isTradingProduct(wo.salesOrderItem || wo, productsMap);
-          const productCat = isTrading ? "D2" : "D1";
+          // Never hide an item that came directly from the category-scoped Pending Dispatch queue
+          if ((wo as any).fromQueue === true) return true;
+          // Never hide an item explicitly requested via URL from /dispatch/orders
+          const isExplicitlyRequested =
+            (salesOrderItemId && (
+              wo.salesOrderItemId === salesOrderItemId ||
+              cleanWorkOrderId(wo.salesOrderItemId) === cleanWorkOrderId(salesOrderItemId)
+            )) ||
+            (requestedWorkOrderIds.length > 0 && requestedWorkOrderIds.some((reqId) =>
+              cleanWorkOrderId(reqId) === cleanWorkOrderId(wo.id) ||
+              cleanWorkOrderId(reqId) === cleanWorkOrderId((wo as any).workOrderId)
+            ));
+          if (isExplicitlyRequested) return true;
+
+          const explicitCat = normalizeDispatchCategory(
+            wo.salesOrderItem?.product?.dispatchCategory ||
+            (wo as any).dispatchCategory
+          );
+          const productCat = explicitCat || (isTradingProduct(wo.salesOrderItem || wo, productsMap) ? "D2" : "D1");
           if (isDispatch2 && productCat !== "D2") return false;
           if (!isDispatch2 && productCat === "D2") return false;
           return true;
@@ -1549,11 +1691,25 @@ export default function CreateDispatchPage() {
     }
   }, [salesOrderId, orderNumber, workOrderId, requestedWorkOrderIds, salesOrderItemId, router, basePath]);
 
+  // Reset auto-selection guard whenever navigating to a different order
+  useEffect(() => {
+    initialSelectionSet.current = false;
+  }, [salesOrderId, orderNumber, salesOrderItemId, workOrderIdsParam]);
+
   useEffect(() => {
     if (!filteredWorkOrders.length || initialSelectionSet.current) return;
 
-    // If store already has selectedIds (from persisted draft), keep them and don't re-select
-    if (selectedIds.length > 0) {
+    // Only keep persisted selectedIds if at least one matches a selectable (remaining > 0) item in THIS order
+    const validPersistedSelected = selectedIds.filter((id) =>
+      filteredWorkOrders.some((row) => {
+        const rem = row.remainingQuantity !== undefined ? Number(row.remainingQuantity) : availableQuantity(row);
+        return row.id === id && rem > 0;
+      })
+    );
+    if (validPersistedSelected.length > 0) {
+      if (validPersistedSelected.length !== selectedIds.length) {
+        setField("selectedIds", validPersistedSelected);
+      }
       initialSelectionSet.current = true;
       return;
     }
